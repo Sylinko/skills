@@ -8,46 +8,52 @@ Everywhere separates conversational personas (**Custom Assistants**) from backgr
 Users can create and switch between multiple Custom Assistants (`CustomAssistant`). Each assistant configures:
 - **Identity**: `Id` (GUID v7), `Name`, `Description`, and `Icon` (Tabler icon or colored icon).
 - **System Prompt Reference** (`SystemPromptId`): References a prompt managed in **Prompt Manager** (`Guid.Empty` uses the built-in default system prompt; non-empty GUIDs reference rows in `prompt.db`).
-- **Model Configuration**: Provider, endpoint, API key reference, model ID, temperature/topP, max tokens, and **Reasoning Effort** (`ReasoningEffortValues` such as `none`, `minimal`, `low`, `medium`, `high`, `xhigh` when supported by the model).
+- **Model Configuration**: Provider, endpoint, API key reference, model ID, temperature/topP, max tokens, **Custom Request Headers** (`CustomRequestHeaders` via the shared `HttpHeaderEditor`; invalid entries stay editable in UI without blocking connections, while valid entries are applied keeping the first duplicate case-insensitively), and **Reasoning Effort** (`ReasoningEffortValues` such as `none`, `minimal`, `low`, `medium`, `high`, `xhigh` when supported by the model).
 - **Tool Call Policy**:
   - `IsToolCallEnabled` (bool): Master toggle for tool calling on this assistant (when `Configuration.SupportsToolCall` is true).
-  - `ToolEnablementRulesets`: Optional per-assistant overrides for which plugins/functions are enabled (`null` inherits global plugin settings).
+  - `ToolEnablementRulesets`: Per-assistant overrides (`Dictionary` / ruleset) controlling which built-in/MCP plugins or individual functions are available to this assistant.
 - **Context & Visual Limits** (under *Advanced Settings*):
   - `VisualContextLengthLimit` (default `Balanced`): Controls the token budget allocated when capturing/building visual tree snapshots for this assistant.
   - `ContextCompressionThreshold` (`5`–`95`%, default `80`%): Percentage of the model's declared context limit at which automatic conversation compaction triggers.
 
-### System Assistants (`Settings.SystemAssistant`)
-Configured under **Settings → System Assistant** (`SystemAssistantSettings`). Each specialization defaults to `AutoSelect = true` (which automatically selects a suitable model or reuses the active generation's connection) or can be pinned to a specific model configuration:
+### System & Selection Assistants (`Settings.SystemAssistant` & `HybridAssistant`)
+Configured under **Settings → System Assistant** (`SystemAssistantSettings`) and **Settings → Text Selection → Assistant** (`TextSelectionSettings.Assistant`). Each slot binds to a polymorphic **`HybridAssistant`**:
+- **`AutoHybridAssistant`** (`"auto"`): Automatically selects a suitable model (or reuses the active generation/current chat assistant depending on the slot).
+- **`CustomHybridAssistant`** (`"custom"`): References an existing `CustomAssistant` by GUID (falling back cleanly to Auto if the assistant is deleted).
+- **`ManualHybridAssistant`** (`"manual"`): Owns an inline dedicated `CustomAssistant` configuration for that slot.
 
-| Specialization | Property | Purpose |
+| Slot | Property | Purpose |
 | :--- | :--- | :--- |
-| **Title Generation** | `TitleGeneration` | Automatically generates a concise title after the first turn of a chat (prefers fast nano/mini models when `AutoSelect` is on). |
-| **Tool Approval** | `ToolApproval` | Powers the private `ToolApprovalReviewer` agent when Tool Approval Mode is set to `Auto`. Optional experimental toggle: `AllowApprovalFileReads` lets the reviewer call `read_file` during safety review. |
-| **Default Subagent** | `DefaultSubagent` | Model used when the main assistant invokes `run_subagent` with `specialization: "default"` (or omitted). |
-| **Image Understanding** | `ImageUnderstanding` | Multimodal vision model used when `run_subagent` is invoked with `specialization: "image-understanding"` or when analyzing visual attachments. |
+| **Title Generation** | `SystemAssistantSettings.TitleGeneration` | Automatically generates a concise title after the first turn of a chat (prefers fast nano/mini models in Auto mode). |
+| **Tool Approval** | `SystemAssistantSettings.ToolApproval` | Powers the private `ToolApprovalReviewer` agent when Tool Approval Mode is `Auto` (and powers **Approve for me**). Optional experimental toggle: `AllowApprovalFileReads` lets the reviewer call `read_file` during safety review. |
+| **Subagent** | `SystemAssistantSettings.Subagent` | Model used when the main assistant invokes `run_subagent` with `specialization: "default"` (or omitted). |
+| **Image Understanding** | `SystemAssistantSettings.ImageUnderstanding` | Multimodal vision model used for `run_subagent` (`specialization: "image-understanding"`) and delegated `view_image` calls when the active assistant lacks image input capability. |
+| **Selection Assistant** | `TextSelectionSettings.Assistant` | Model used for Text Selection Toolbar actions (`Auto` defaults to the active Chat Window assistant). |
 
 ---
 
 ## 2. Model Providers, Schemas & Catalog
 
-Everywhere supports both preset providers (`PresetModelTemplates`, synchronized with the **Models.dev** catalog cache) and custom API endpoints:
+Everywhere supports both preset providers (`PresetModelTemplates`, synchronized with the **Models.dev** catalog cache) and custom API endpoints, created in `Everywhere.Core/Harness/Sessions/` via `ModelSessionFactory`:
 
 ### Supported Provider Schemas (`ModelProviderSchema`)
 1. **`OpenAIResponses`** (`/v1/responses`):
    - Default for **OpenAI** (`gpt-5.5`, `gpt-5.4`, `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.2`, `gpt-5.1`, `gpt-5`, `o3`, `o4-mini`, etc.).
-   - Implemented via `OpenAIResponsesKernelMixin` with full reasoning summary and streaming tool-call support.
+   - Implemented via `OpenAIResponsesModelSession` (`OpenAIResponsesOptions`) with full reasoning summary and streaming tool-call support.
 2. **`OpenAI`** (Chat Completions `/v1/chat/completions`):
-   - Used for OpenAI-compatible providers including **DeepSeek**, **Moonshot (Kimi)**, **MiniMax**, **SiliconFlow**, **OpenRouter**, **302.AI**, and custom endpoints.
+   - Used for OpenAI-compatible providers including **DeepSeek**, **Moonshot (Kimi)**, **MiniMax**, **SiliconFlow**, **OpenRouter**, **302.AI**, and custom endpoints (`OpenAIModelSession`).
    - Includes `OpenAICompatibleToolSchemaTransformer` to normalize JSON schemas for strict/compatible providers.
 3. **`Anthropic`**:
-   - Native Claude SDK integration (`AnthropicKernelMixin`) supporting Claude 4 / 3.7 / 3.5 Sonnet, Haiku, and Opus with extended thinking/reasoning and prompt caching.
+   - Native Claude SDK integration (`AnthropicModelSession`, `AnthropicOptions`) supporting Claude 4 / 3.7 / 3.5 Sonnet, Haiku, and Opus with extended thinking/reasoning and prompt caching.
 4. **`Google`**:
-   - Native Gemini connector (`GoogleKernelMixin`) supporting Gemini 2.5 / 3.x Pro, Flash, and Flash-Lite.
-5. **`Mistral`**:
-   - Native Mistral connector (`MistralKernelMixin`).
-6. **`Ollama`**:
-   - Local deployment via `OllamaKernelMixin` (`OllamaSharp`), supporting local tool-calling and vision models.
-7. **Everywhere Official Cloud (`OfficialConnector`)**:
+   - Native Gemini `generateContent` connector (`GoogleModelSession` / `GeminiGenerateContentClient`, `GoogleOptions`) supporting Gemini 2.5 / 3.x models.
+5. **`GoogleInteractions`**:
+   - Native Gemini Interactions API connector (`GoogleInteractionsModelSession` / `GeminiInteractionsClient`, `GoogleInteractionsOptions`) targeting `/v1/interactions` (`IncludeThoughts`, `ThinkingLevel`).
+6. **`Mistral`**:
+   - Native Mistral connector (`MistralModelSession` / `MistralChatClient`, `MistralOptions`).
+7. **`Ollama`**:
+   - Local deployment via `OllamaModelSession` (`OllamaSharp`), supporting local tool-calling and vision models.
+8. **Everywhere Official Cloud (`OfficialConnector`)**:
    - Integrated AI Gateway when signed into an Everywhere Cloud account, providing managed models and official web search without separate API keys.
 
 ### API Key Management (`Settings.Model.ApiKeys`)

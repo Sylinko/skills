@@ -1,6 +1,6 @@
 # Authoring Everywhere Strategies (`.strategy.md`) & Skills (`SKILL.md`)
 
-Everywhere distinguishes between **Skills** (discoverable long-form instruction resources read on demand via `skill://` URIs) and **Strategies** (contextual recommended actions in the chat UI that evaluate live screen/attachment/clipboard context and configure prompt + tool rules for a single user send).
+Everywhere distinguishes between **Skills** (discoverable long-form instruction resources read on demand via local filesystem paths) and **Strategies** (contextual recommended actions in the chat UI that evaluate live screen/attachment/clipboard context and configure prompt + tool rules for a single user send).
 
 ---
 
@@ -11,7 +11,7 @@ Everywhere automatically watches and indexes `root/<skill-folder>/SKILL.md` (one
 
 | Source Root (`SkillSourceRoot`) | Path | Default Enabled? | Canonical ID Prefix |
 | :--- | :--- | :--- | :--- |
-| **`BuiltIn`** | Assembly embedded resources (`Assets/Skills/<folder>/SKILL.md`) | **Yes** | `builtin.<folder>` |
+| **`BuiltIn`** | Bundled app assets (`BundledAssetsFolderPath/Skills`, i.e., `Assets/Skills/<folder>/SKILL.md` on Win/Linux or `Contents/Resources/Skills/<folder>/SKILL.md` on macOS) | **Yes** *(Always on; hidden from Skills UI)* | `builtin.<folder>` |
 | **`Everywhere`** | `~/.everywhere/skills` | **Yes** | `everywhere.<folder>` |
 | **`Agents`** | `~/.agents/skills` | **Yes** | `agents.<folder>` |
 | **`Claude`** | `~/.claude/skills` | No (User toggleable) | `claude.<folder>` |
@@ -20,15 +20,14 @@ Everywhere automatically watches and indexes `root/<skill-folder>/SKILL.md` (one
 | **`Cursor`** | `~/.cursor/skills` | No (User toggleable) | `cursor.<folder>` |
 | **`Gemini`** | `~/.gemini/skills` | No (User toggleable) | `gemini.<folder>` |
 
-### 1.2 Skill Identity, Validation & `skill://` URIs
+### 1.2 Skill Identity, Validation & File Reading
 - **Skill ID**: `<source-root>.<normalized-folder-name>` (e.g., `everywhere.code-review`, `builtin.officecli`).
 - **Frontmatter Validation (`SkillParser`)**:
   - `name` (required): Must match the parent folder name with **exact case** (`StringComparison.Ordinal`), otherwise Everywhere emits a `skill.name_folder_mismatch` warning diagnostic.
-  - `description` (required): Concise summary injected into `<skills>` in the system prompt when `{SkillsPrompt}` or `{DefaultSystemPrompt}` is active.
-- **Canonical Resource URIs**:
-  - Main file: `skill://{source}.{skill}/SKILL.md`
-  - Supporting files (`references/`, `assets/`, `examples/`): `skill://{source}.{skill}/{relative-path}` (always using `/` separators).
-  - Read via the built-in `file_system` (`read_file`, `get_file_info`, `search_files`, `search_file_content`) tools.
+  - `description` (required): Concise summary injected into `<skills>` in the system prompt when `{SkillsPrompt}` or `{DefaultSystemPrompt}` is active, paired with the physical `<file>` path to `SKILL.md`.
+- **Reading Resources**:
+  - Both main `SKILL.md` files and sibling folders (`references/`, `assets/`, `examples/`) live on disk as standard files (built-in skills live read-only under `BundledAssetsFolderPath/Skills`).
+  - Read via the built-in `file_system` (`read_file`, `search_files`, `search_file_content`) tools using local paths.
 - **Security Boundary**: Skills v1 treats skills strictly as read-only instruction text; Everywhere never automatically executes scripts or grants tool permissions requested inside a `SKILL.md`.
 
 ---
@@ -42,7 +41,7 @@ A Strategy file (`.strategy.md`) defines a single contextual action using YAML f
 ---
 schema: everywhere.strategy/v1
 id: user.file-manager.summarize-selection   # Stable ID (cannot start with 'builtin.')
-from: skill://everywhere.my-skill           # Optional single inheritance source (skill, strategy, markdown, url)
+from: ~/.everywhere/skills/my-skill/SKILL.md # Optional single inheritance source (skill, strategy, markdown, url)
 enabled: true                               # Default: true
 name: "Summarize selected files"            # Required (after 'from' resolution)
 description: "Summarize files selected in the file manager"
@@ -85,7 +84,7 @@ Please summarize the selected files:
 ```
 
 ### 2.2 `from` Inheritance Rules
-- `from` can reference `./SKILL.md`, `skill://{source}.{skill}`, another `.strategy.md` path, or a markdown file (`kind: auto | skill | strategy | markdown | url`).
+- `from` can reference a local `./SKILL.md`, `~/.everywhere/skills/<name>/SKILL.md`, another `.strategy.md` path, or a markdown file (`kind: auto | skill | strategy | markdown | url`).
 - Single inheritance only (nested `from` is rejected in v1).
 - Current frontmatter fields override source fields; current Markdown body replaces source body if present (otherwise source body is inherited).
 

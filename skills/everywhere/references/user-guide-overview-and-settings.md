@@ -9,22 +9,23 @@
 | :--- | :--- | :--- |
 | **Windows** | Windows 10 (`10.0.19041.0` / 2004+) | Supports Installer (`Setup.exe`) and Portable (`zip`) distributions; supports Task Scheduler Service Mode for elevated window interaction. |
 | **macOS** | macOS Sonoma `14.0+` | Native `.pkg` installers for Apple Silicon (`arm64`) and Intel (`x64`). Requires Accessibility & Screen Recording permissions for visual context. |
-| **Linux** | X11 Desktop Environment | In active development. |
+| **Linux** | X11 & Wayland (GNOME, Plasma, Hyprland) | Native packages (DEB, RPM, AppImage, AUR mirror); uses AT-SPI & compositor backends for visual automation and text selection monitoring. |
 
 ---
 
 ## 2. Local File, Database & Configuration Paths
 
-Everywhere separates user-editable configurations (`ConfigurationFolderPath`) from application data/databases (`WritableFolderPath`) via `RuntimeConstants`:
+Everywhere separates user/agent artifacts (`UserFolderPath`) from internal application data/databases (`WritableFolderPath`), caches (`CacheFolderPath`), and read-only bundled assets (`BundledAssetsFolderPath`) via `RuntimeConstants`:
 
 | Resource | Windows Path | macOS / Linux Path | Description |
 | :--- | :--- | :--- | :--- |
-| **Writable Data Root** (`WritableFolderPath`) | `%APPDATA%\Everywhere` | `~/Library/Application Support/Everywhere` *(macOS)* / `~/.config/Everywhere` *(Linux)* | Root directory for settings, databases, logs, and managed binaries. |
+| **Writable Data Root** (`WritableFolderPath`, `EVERYWHERE_DATA_DIR`) | `%APPDATA%\Everywhere` | `~/Library/Application Support/Everywhere` *(macOS)* / `~/.config/Everywhere` *(Linux)* | Root directory for settings, databases, logs, and managed binaries. |
 | **Settings File** | `<WritableFolderPath>\settings.json` | `<WritableFolderPath>/settings.json` | Human-readable JSON settings patched and observed by `SettingsEngine`. |
 | **Databases** | `<WritableFolderPath>\db\chat.db`<br>`<WritableFolderPath>\db\prompt.db` | `<WritableFolderPath>/db/chat.db`<br>`<WritableFolderPath>/db/prompt.db` | SQLite databases for chat history/blobs and Prompt Manager resources. |
 | **Managed Binaries** (`BinFolderPath`) | `<WritableFolderPath>\bin` | `<WritableFolderPath>/bin` | Portable runtime binaries managed by Everywhere. |
-| **Cache Directory** (`CacheFolderPath`) | `<WritableFolderPath>\cache` | `<WritableFolderPath>/cache` | Image loader cache, model catalog cache, and temporary files (safe to clear). |
-| **User Config Root** (`ConfigurationFolderPath`) | `%USERPROFILE%\.everywhere` | `~/.everywhere` | User-managed directory for skills (`~/.everywhere/skills`) and custom configs. |
+| **Cache Directory** (`CacheFolderPath`, `EVERYWHERE_CACHE_DIR`) | `<WritableFolderPath>\cache` | `<WritableFolderPath>/cache` | Disposable image loader cache, model catalog cache, and temporary files (safe to clear). |
+| **User & Agent Root** (`UserFolderPath`, `EVERYWHERE_USER_DIR`) | `%USERPROFILE%\.everywhere` | `~/.everywhere` | Short-path root for user skills (`~/.everywhere/skills`), chat working directories (`workspaces/`), and `.outputs/` spill files; empty working directories are cleaned up automatically with a persisted watermark. |
+| **Bundled Assets Root** (`BundledAssetsFolderPath`) | `<AppDir>\Assets` | `Contents/Resources` *(macOS `.app`)* / `<AppDir>/Assets` *(Linux)* | Read-only bundled resources including built-in Skills (`Skills/everywhere`, `Skills/OfficeCLI`). |
 | **Device ID** | `%LOCALAPPDATA%\Everywhere\.device_id` | `~/.local/share/Everywhere/.device_id` | 36-character GUID v7 generated once per machine. |
 
 ---
@@ -53,13 +54,16 @@ Everywhere monitors native text selection gestures across applications (via the 
    - **Temporary Chat Policy** (`ShouldStartToolbarChatsAsTemporary`, default `true`): When enabled, chats started from the floating selection toolbar are temporary and do not clutter persistent history.
 2. **Automatic Chat Window Attachment** (`IsAutomaticAttachmentEnabled`):
    - Automatically attaches the currently selected text as a `SelectionAttachment` when the Chat Window is open or summoned, even if the floating toolbar itself is disabled.
-3. **Exclusion Rules** (`Advanced` group):
+3. **Selection Assistant** (`Assistant`, `HybridAssistant`):
+   - Chooses which assistant handles toolbar actions (`Auto` / Current Chat Assistant, `Custom` assistant, or `Manual` config); in Manual mode, freeform input still defaults to the active chat assistant unless configured otherwise.
+4. **Exclusion Rules** (`Advanced` group):
    - **Exclude Fullscreen Apps** (`IsFullscreenExcluded`, default `true`): Suppresses selection monitoring when a fullscreen app/game is active.
    - **Excluded Applications** (`ExcludedApplications`): Completely disables text-selection monitoring in matching apps.
    - **Toolbar-Excluded Applications** (`ToolbarExcludedApplications`): Suppresses only the floating toolbar in matching apps while keeping automatic attachment to the Chat Window working.
    - **Platform Matching Rules**:
      - **Windows**: Case-insensitive match against either the executable file name (e.g., `code.exe`) or full executable path. Both Windows and Mac rule subtrees are preserved in `settings.json` when importing/exporting settings.
      - **macOS**: Case-sensitive exact match against the application Bundle Identifier (e.g., `com.microsoft.VSCode`).
+     - **Linux**: Matches against desktop application executable / WM class identifiers.
 
 ---
 
@@ -94,6 +98,10 @@ Configured under **Settings → Common** (`CommonSettings`):
    - Everywhere isolates native hooks and UI Automation into separate processes (`Input Host` for global shortcuts and `Automation Host` for UI Automation / text selection) supervised by `Main` and `Watchdog`.
    - **Troubleshooting Elevated Windows on Windows**: If shortcuts or visual element picking do not work when an elevated (Run as Administrator) window is focused, enable **Service Mode** in **Settings → Common → Hosts Status**. This registers a Windows Task Scheduler task so the hosts can interact across UIPI privilege boundaries cleanly without running the entire UI as Administrator.
    - If `Input Host` or `Automation Host` crashes or stalls on a hung accessibility provider, you can inspect or restart hosts from **Settings → Common → Hosts Status**.
-4. **Telemetry & Privacy** (`DiagnosticData`, `IsStatisticsEnabled`):
+4. **Network Proxy** (`ProxySettings`, nested under **Settings → Common → Network → Proxy**):
+   - Three-state **`ProxyMode`**: **`None`** (direct connection, bypassing proxies), **`System`** *(default, uses OS HTTP proxy)*, and **`Custom`** (user-configured `Endpoint` such as `http://127.0.0.1:7890` or `socks5://127.0.0.1:1080`, `BypassOnLocal`, `BypassList`, and `UseAuthentication`).
+5. **Telemetry & Privacy** (`DiagnosticData`, `IsActivityTelemetryEnabled`, `IsStatisticsEnabled`, `DATA_AND_PRIVACY.md`):
    - Everywhere is open-source and never collects chat messages, files, API keys, or personal identifiers.
-   - Turning off **Diagnostic data** (`Settings → Common → Diagnostic data`) disables all optional usage and performance telemetry, retaining only minimal anonymous crash stack traces via Sentry.
+   - **Diagnostic Data** (`Settings → Common → Diagnostic data`): Turning this off disables OpenTelemetry traces, metrics, Sentry breadcrumbs, and info/debug logs while retaining minimal anonymous crash/error reporting for stability.
+   - **Share Anonymous Activity** (`Settings → Common → Share Anonymous Activity`): Independent opt-out for unauthenticated daily availability/activity pings (`alive`, `active`, `engaged` with daily/weekly/monthly rotating SHA-256 period hashes derived locally from `DeviceId`).
+   - **Global Opt-Out**: Setting `EVERYWHERE_DISABLE_TELEMETRY=1` or `DO_NOT_TRACK=1` disables both Sentry initialization and activity pings.

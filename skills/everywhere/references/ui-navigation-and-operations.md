@@ -67,7 +67,7 @@ When opened via the `History` button (`Ctrl + H`), the drawer slides out at the 
   - Appears at the top-right of the message list when searching within the active conversation (`Enter` = Next match, `Shift + Enter` = Previous match, `Escape` = Close, plus a scope toggle button).
 - **Message Bubble Actions** (below each message turn):
   - **User Messages**: Edit message (creates a new conversation branch), Copy text, Branch navigation (`< 1/2 >` when edited).
-  - **Assistant Messages**: Collapsible **Thinking / Reasoning** block, **Tool Call cards** (with arguments, output preview, and interactive `Ask` approval buttons when confirmation is required), Copy response, Regenerate (`RefreshCw`), Branch switcher, and **Chat Statistics** (Token count, TTFT, tokens/sec).
+  - **Assistant Messages**: Collapsible **Thinking / Reasoning** block, **Tool Call cards** (with arguments, output preview, and interactive approval buttons when confirmation is required, including an **Approve for me** split button to let the `ToolApproval` assistant review and approve the pending call), `<background-job>` wake dividers for detached long-running commands, Copy response, Regenerate (`RefreshCw`), Branch switcher, and **Chat Statistics** (Token count, TTFT, tokens/sec).
 - **Turn Navigator (`ChatTurnNavigator`)**:
   - Vertical rail along the right edge of the message list showing visual markers for each turn. Hovering over markers previews the turn; clicking jumps directly to that turn.
 - **Todo List Bar (`ListChecks` icon)**:
@@ -87,7 +87,7 @@ Located at the bottom of the Chat Window:
      3. **Paste from Clipboard** (`ClipboardPaste` icon): Attach current clipboard image, file, or text.
      4. **Attach File** (`File` icon): Open the system file picker to attach local documents or images.
    - **Custom Assistant Selector (`ChatCustomAssistantSelector`)**:
-     - Dropdown pill showing the currently selected AI assistant (icon + name). Click to switch between your configured Custom Assistants at any time.
+     - Dropdown pill showing the currently selected AI assistant (icon + name) with quick routing to jump directly to that assistant's configuration page in the Main Window.
    - **Tool Approval Selector (`ToolApprovalSelector`)**:
      - Visible when the active assistant supports tool calling. Click to switch permission mode:
        - **`Ask`**: Prompts you in the chat before executing mutating or sensitive tools.
@@ -98,8 +98,9 @@ Located at the bottom of the Chat Window:
    - **Context Usage Ring (`ContextUsageRing`)**:
      - Circular progress ring that appears once the conversation has messages.
      - **Click the ring** to open a flyout showing **Used %**, **Total / Context Limit Tokens**, **Cached Tokens**, and a **Compact Context** button to manually compress/summarize conversation history right away.
-   - **Send / Cancel Button**:
+   - **Send / Queue / Steer / Cancel**:
      - **Send** (`Send` paper-plane icon): Sends the message (`Enter` or `Ctrl + Enter`).
+     - **While busy (Queue / Steer)**: Typing a follow-up while a response or background job is active lets you **Queue** it for the next turn or **Steer** the active turn at the next safe tool boundary.
      - **Cancel** (Square stop icon): Appears while the assistant is generating; click to abort generation immediately.
 
 ---
@@ -114,13 +115,12 @@ Main Window Sidebar
 ├── 🏠 Home (House icon)
 ├── 🤖 Custom Assistants (Bot icon)
 ├── 📖 Prompt Manager (BookText icon)
-├── 🔨 Chat Plugins (Hammer icon)  --> [Built-in Tab] | [MCP Tab]
+├── 🔨 Tools / Chat Plugins (Hammer icon)  --> [Built-in] | [Permissions & Approval] | [MCP Servers]
 ├── 📦 Skills (Box icon)
 ├── ⚙️ Settings (Cog icon, expandable)
-│    ├── Common
+│    ├── Common (includes Network → Proxy)
 │    ├── Display
 │    ├── Shortcut
-│    ├── Proxy
 │    ├── Chat Window
 │    ├── System Assistant
 │    └── Text Selection
@@ -133,10 +133,10 @@ Main Window Sidebar
 - **Bottom Footer Quick Links**:
   - **Welcome Page**: Re-launches the initial Onboarding / Setup Wizard (OOBE).
   - **What's New**: Opens the version changelog dialog.
-  - **GitHub Repo**, **Open Source Licenses**, **Official Docs**, **Discord**, **QQ Group**.
+  - **GitHub Repo**, **Open Source Licenses**, **Privacy Policy**, **Official Docs**, **Discord**, **QQ Group**.
 
 ### 3.2 Custom Assistants (`Bot` icon)
-Where you configure AI models, API keys, system prompts, and per-assistant tool overrides:
+Where you configure AI models, API keys, custom HTTP headers, system prompts, and per-assistant tool overrides:
 - **Left Pane (`240px`)**:
   - **New (`+`)** button at top-right of the list header: Creates a new Custom Assistant.
   - **Draggable Assistant List**: Hover over any assistant to reveal the **`GripVertical` drag handle** on the left; drag up or down to reorder how assistants appear in the Chat Window selector.
@@ -145,10 +145,10 @@ Where you configure AI models, API keys, system prompts, and per-assistant tool 
   - **Duplicate** (`Copy` icon): Clones the selected assistant configuration.
   - **Delete** (`Trash2` icon): Deletes the selected assistant.
 - **Right Pane Configuration Tabs**:
-  - **Identity Header**: Set Assistant **Icon** (colored avatar picker), **Name**, and **Description**.
-  - **Model Configuration**: Switch between **Official Model Provider** (Everywhere Cloud credits) or **Custom Model Provider** (choose **Schema**: `OpenAIResponses`, `OpenAI`, `Anthropic`, `Google`, `DeepSeek`, `Moonshot`, `MiniMax`, `Mistral`, `Ollama`; enter **Endpoint**, **API Key** via API Key Manager, **Model ID**, **Max Tokens**, **Reasoning Effort**, vision/tool toggles, Temperature/TopP).
+  - **Identity Header**: Set Assistant **Icon** (colored Tabler avatar picker), **Name**, and **Description**.
+  - **Model Configuration**: Switch between **Official Model Provider** (Everywhere Cloud credits) or **Custom Model Provider** (choose **Schema**: `OpenAIResponses`, `OpenAI`, `Anthropic`, `Google`, `GoogleInteractions`, `Mistral`, `Ollama`; enter **Endpoint**, **API Key** via API Key Manager, **Model ID**, **Max Tokens**, **Reasoning Effort**, vision/tool toggles, Temperature/TopP, and **Custom Request Headers** via the shared HTTP header editor).
   - **Prompt Configuration**: Select which prompt from **Prompt Manager** this assistant uses (defaults to `Default`).
-  - **Tool Settings**: Override global plugin states specifically for this assistant.
+  - **Tool Settings**: Customize per-assistant plugin/function enablement specifically for this assistant (`ToolEnablementRulesets`).
   - **Advanced Settings**: Configure `VisualContextLengthLimit` and `ContextCompressionThreshold`.
 
 ### 3.3 Prompt Manager (`BookText` icon)
@@ -161,53 +161,44 @@ Manage reusable system prompts and `{Placeholder}` templates:
   - **References Section**: Shows which Custom Assistants are currently linked to this prompt.
   - **Editor Mode** (when clicking **New** or **Edit**): Supports both a **Guided Editor** (structured Role, Tone, Context & Capabilities toggles) and an **Advanced Template Editor** with a clickable `{Placeholder}` sidebar (`{OS}`, `{Time}`, `{Language}`, `{WorkingDirectory}`, `{VisualContext}`, `{System}` / `{BuiltinPrompt}`, `{SkillsPrompt}`, `{Variables}`).
 
-### 3.4 Chat Plugins (`Hammer` icon)
-Manage built-in tools and external **MCP (Model Context Protocol)** servers:
-- **Left Pane (`320px`) — Two Tabs at the Top**:
-  1. **Built-in Tab (`Box` icon)**:
-     - Lists Everywhere's built-in tool plugins: **Essential**, **Visual Context**, **File System**, **Terminal**, **Web**, **OfficeCLI**, and **Everything** *(Windows)* / **System** *(macOS)*.
-     - Each row has an **Enable/Disable toggle switch** on the right, and a yellow **Warning icon (`TriangleAlert`)** if required settings are missing (for example, when **Web** is enabled without a search provider API key).
-  2. **MCP Tab (MCP icon)**:
-     - Selecting the MCP tab reveals two action buttons in the left pane header:
-       - **Add (`+` icon)**: Opens a dialog to configure a new MCP server (**Stdio** command/args/env or **HTTP / SSE** endpoint/headers).
-       - **Import (`Import` icon)**: Import MCP server definitions directly from standard MCP JSON configuration text/files.
-     - Each MCP server row displays a **Status Dot** (**Green** = running, **Gray** = stopped) and an **Enable toggle switch**.
-- **Right Pane (Plugin Details)**:
-  - **MCP Action Bar** *(visible when an MCP server is selected)*:
-    - **Start (`Play` icon) / Stop (`Square` icon)**: Manually start or stop the MCP server process/connection.
-    - **Edit (`SquarePen` icon)**: Modify the MCP transport, command, environment variables, or URL.
-    - **Remove (`Trash2` icon)**: Delete the MCP server.
-    - **Bypass Approval Toggle** & **Runtime Log Viewer**: View live stdout/stderr connection logs from the MCP server.
-  - **Settings Tab** *(visible when the plugin has settings, e.g., Web Search, File System, Terminal)*:
-    - Configure plugin-specific options (such as **Web Search** provider: *Tavily*, *Brave*, *BoCha*, *Jina*, *UniFuncs*, *Google*, or *SearXNG* + API Key).
-  - **Functions Tab**:
-    - Lists every individual tool function exposed by the plugin, its permission category badge (Read-Only, File Write, Shell Execute, Network, etc.), an individual **Enable/Disable toggle**, and a **Bypass Approval** toggle.
+### 3.4 Tools / Chat Plugins (`Hammer` icon)
+Manage built-in tools, global approval/filesystem permissions, and external **MCP (Model Context Protocol)** servers across **3 tabs** (`ChatPluginPage`):
+1. **Built-in Tab (`Tool` icon)**:
+   - Serves as a **read-only catalog & plugin configuration center** for Everywhere's built-in tool plugins (**Essential**, **Visual Context**, **File System**, **Terminal**, **Web**, **OfficeCLI**, plus Windows **Everything**, Linux **FdFind**, or macOS **System**).
+   - Built-in plugins do not have global on/off switches here; click any plugin card to inspect its functions, permissions, and plugin-specific settings (such as **Web Search** provider: *Official*, *AnySearch*, *Bocha*, *Brave*, *Google*, *Jina*, *Keenable*, *SearXNG*, *Serply*, *Tavily*, or *UniFuncs*, plus API Key/endpoint).
+   - To disable or selectively restrict tools for a specific persona, use **Custom Assistants → Tool Settings**.
+2. **Permissions & Approval Tab (`ShieldCheck` icon)**:
+   - **Default Approval Mode**: Unified selector for **`Ask`**, **`Auto`**, and **`FullAccess`** (switching to `FullAccess` requires confirmation).
+   - **File System Settings**: Configure trusted path whitelist rules (`Allow`, `ReadOnly`, `Ask`, etc.), complete with **`GripVertical` drag-to-reorder** priority handles.
+   - **Remembered Bypass-Approval Rules**: Inspect and remove permanently remembered bypass rules across built-in and MCP tools.
+3. **MCP Servers Tab (`Mcp` icon)**:
+   - **Header Actions**: **`+` (Add)** to configure a new MCP server (**Stdio** command/args/env or **HTTP / SSE** endpoint + shared **Custom HTTP Header Editor**) and **Import** to paste/import standard MCP JSON configs.
+   - Each server row displays a **Status Dot** (**Green** = running, **Gray** = stopped), **Enable toggle**, **Start (`Play`) / Stop (`Square`)**, **Edit**, **Remove**, **Bypass Approval**, and **Runtime Logs**.
+   - **Per-Function Policy Selector**: Choose **`Disabled`**, **`Require Approval`**, or **`Bypass Approval`** (or **`Disabled` / `Enabled`** for non-mutating tools) individually per MCP function.
 
 ### 3.5 Skills (`Box` icon)
-Inspect and manage Agent Skills (`SKILL.md`) discovered across your system:
+Inspect and manage external/user Agent Skills (`SKILL.md`) discovered across your system:
 - **Left Pane (`400px`)**:
-  - **Source Filter Dropdown**: Filter by *All*, *Built-in*, *Everywhere* (`~/.everywhere/skills`), *Agents* (`~/.agents/skills`), *Claude*, *Codex*, *Copilot*, *Cursor*, or *Gemini*.
+  - **Source Filter Dropdown**: Filter by *All*, *Everywhere* (`~/.everywhere/skills`), *Agents* (`~/.agents/skills`), *Claude*, *Codex*, *Copilot*, *Cursor*, or *Gemini*. *(Built-in app-bundled skills such as `everywhere` and `OfficeCLI` remain enabled automatically and are not listed in the UI filter groups.)*
   - **Search Box** & **Rescan (`RefreshCw` icon)** button: Click Rescan after adding or editing `SKILL.md` files on disk.
   - **Skill Groups**: Expandable groups by source. Each skill row displays validation warnings (`TriangleAlert` if frontmatter or folder name is invalid) and an **Enable/Disable toggle switch**.
 - **Right Pane**:
-  - Shows the skill's description, canonical `skill://` URI / local path, license, metadata table, validation diagnostics, and rendered Markdown body.
+  - Shows the skill's description, local `SKILL.md` file path, license, metadata table, validation diagnostics, and rendered Markdown body.
 
 ### 3.6 Settings (`Cog` icon)
-Clicking **Settings** expands 7 sub-pages in the sidebar:
-1. **Common** (`Blocks` icon):
-   - Software Update check button & Automatic Update toggle, Launch at Startup toggle, **Hosts Status** card & **Windows Service Mode** toggle (for interacting with Administrator windows on Windows), Update Channel (Stable / Preview), Statistics & Diagnostic Data toggles, and Debug Features.
+Clicking **Settings** expands **6 sub-pages** in the sidebar:
+1. **Common** (`Category` icon):
+   - Software Update check button & Automatic Update toggle, Launch at Startup toggle, **Hosts Status** card & **Windows Service Mode** toggle (for interacting with Administrator windows on Windows), **Network → Proxy** (`ProxySettings` with three-state **`ProxyMode`**: *None*, *System*, *Custom* plus Endpoint, Bypass on Local, Bypass List, and Authentication), Update Channel (`Stable` / `Preview`), **Statistics**, **Diagnostic Data**, independent **Share Anonymous Activity** toggle, and Debug Features.
 2. **Display** (`MonitorCog` icon):
    - UI Language (`en-US`, `zh-hans`, `zh-hant`, `ja`, etc.), Theme (`System`, `Light`, `Dark`), Accent Color, Font Family, and Font Size (`-1` to `3`).
 3. **Shortcut** (`Keyboard` icon):
    - Record custom global hotkeys for **Chat Window** (default `Ctrl+Shift+E`), **Pick Visual Element**, and **Take Screenshot**.
-4. **Proxy** (`WifiCog` icon):
-   - **Enable Custom Proxy** toggle, **Endpoint** (e.g., `http://127.0.0.1:7890` or `socks5://127.0.0.1:1080`), **Bypass on Local**, **Bypass List**, and **Use Authentication** (Username / Password).
-5. **Chat Window** (`MessageCircle` icon):
+4. **Chat Window** (`MessageCircle` icon):
    - Default **Window Pin Mode**, **Temporary Chat Mode**, **Automatically Generate Title**, **Always Start New Chat**, **Automatically Add Focused Element**, **Show Chat Statistics**, **Automatic Link Previews**, **Turn Navigation Mode**, and **Visual Animations**.
-6. **System Assistant** (`Sparkles` icon):
-   - Configure which model powers background system tasks (**Title Generation**, **Tool Approval** + *Allow Approval Assistant to Read Files*, **Default Subagent**, and **Image Understanding**). Defaults to `AutoSelect`.
-7. **Text Selection** (`TextSelect` icon):
-   - **Floating Toolbar** master toggle & live interactive preview, **Toolbar Opacity** & **Adaptive Fade**, **Freeform Chat Input** toggle, **Visible Action Count** & Action Manager, **Automatic Chat Window Attachment** toggle, **Exclude Fullscreen Apps**, **Start Toolbar Chats as Temporary**, and **Excluded Applications** / **Toolbar-Excluded Applications** rule lists.
+5. **System Assistant** (`Sparkles` icon):
+   - Configure polymorphic **`HybridAssistant`** selectors (`Auto` / `Current Assistant`, `Custom Assistant`, or `Manual`) for **Title Generation**, **Tool Approval** (+ *Allow Approval Assistant to Read Files*), **Subagent**, and **Image Understanding**.
+6. **Text Selection** (`TextSelect` icon):
+   - **Floating Toolbar** master toggle & live interactive preview, **Toolbar Opacity** & **Adaptive Fade**, **Freeform Chat Input** toggle, **Visible Action Count** & Action Manager, **Selection Assistant** (`HybridAssistant` selector defaulting to `Current Assistant`), **Automatic Chat Window Attachment** toggle, **Exclude Fullscreen Apps**, **Start Toolbar Chats as Temporary**, and **Excluded Applications** / **Toolbar-Excluded Applications** rule lists.
 
 ### 3.7 Cloud Account & Chat Sync Footer (`UserProfilePresenter`)
 Located at the **bottom-left corner of the Main Window sidebar**:
@@ -233,41 +224,46 @@ When guiding a user, give them the exact click path below:
 1. Open the **Main Window** (double-click the System Tray icon).
 2. In the left sidebar, click **Custom Assistants** (`Bot` icon, 2nd item).
 3. Click the **`+` (New)** button at the top of the left list (or select an existing assistant).
-4. Under **Model Provider**, switch from Official to **Custom** (if applicable), choose the **Schema** (e.g., `OpenAIResponses`, `Anthropic`, `DeepSeek`, `Ollama`), enter the **Endpoint** and **API Key**, and select or type the **Model ID**.
+4. Under **Model Provider**, switch from Official to **Custom** (if applicable), choose the **Schema** (e.g., `OpenAIResponses`, `Anthropic`, `GoogleInteractions`, `OpenAI` for DeepSeek/Moonshot, `Ollama`), enter the **Endpoint** and **API Key** (plus optional **Custom Request Headers**), and select or type the **Model ID**.
 5. Click the **`Zap` (Check Connectivity)** button at the top-right to verify the connection works.
 
 ### Q3: How do I keep the Floating Chat Window from disappearing when I click another window?
 - **For the current session**: In the top-right title bar of the Floating Chat Window, click the **Pin (`Pin`) icon** (or press **`Ctrl + D`**) until the pin icon is active.
 - **Permanently by default**: Open **Main Window → Settings → Chat Window**, and change **Window Pin Mode** so the window stays pinned by default.
 
-### Q4: How do I enable Web Search (`web_search`)?
-1. Open the **Main Window → Chat Plugins** (`Hammer` icon).
-2. In the left pane under the **Built-in** tab, make sure **Web** is toggled **On**, then click **Web** to open its details on the right.
-3. In the right pane under the **Settings** tab, select a **Web Search Provider** (e.g., *Tavily*, *Brave*, *BoCha*, *Jina*, *Google*, *SearXNG*, or *Everywhere Official* if logged into Cloud) and enter your API Key / URL.
+### Q4: How do I configure Web Search (`web_search`)?
+1. Open the **Main Window → Tools / Chat Plugins** (`Hammer` icon).
+2. Under the **Built-in** tab, click the **Web** plugin card to open its **Settings** tab on the right.
+3. Choose a **Web Search Provider** (e.g., *Official*, *AnySearch*, *Tavily*, *Brave*, *Bocha*, *Jina*, *Google*, *Keenable*, *Serply*, or *SearXNG*) and enter the required API Key / Endpoint.
 
 ### Q5: How do I add or import an MCP Server?
-1. Open the **Main Window → Chat Plugins** (`Hammer` icon).
-2. At the top of the left pane, switch from **Built-in** to the **MCP** tab.
-3. Click **`+` (Add)** to configure a `Stdio` or `HTTP/SSE` server manually, or click **Import** to paste a standard MCP JSON configuration.
-4. Once added, toggle the switch **On** (or click the **Play** button in the right header) and check that the status dot turns **Green**.
+1. Open the **Main Window → Tools / Chat Plugins** (`Hammer` icon).
+2. Switch to the **MCP Servers** tab.
+3. Click **`+` (Add)** to configure a `Stdio` or `HTTP/SSE` server manually (with optional custom HTTP headers), or click **Import** to paste a standard MCP JSON configuration.
+4. Toggle the switch **On** (or click the **Play** button in the right header) and check that the status dot turns **Green**.
 
-### Q6: How do I capture a specific window or UI element on screen for the AI to see?
+### Q6: How do I configure Default Approval Mode or Trusted File Paths?
+1. Open the **Main Window → Tools / Chat Plugins** (`Hammer` icon).
+2. Switch to the **Permissions & Approval** tab (`ShieldCheck` icon).
+3. Choose **`Ask`**, **`Auto`**, or **`FullAccess`**, manage File System whitelist patterns (drag using the left **`GripVertical`** handle to adjust rule precedence), or review/remove remembered bypass rules.
+
+### Q7: How do I capture a specific window or UI element on screen for the AI to see?
 1. Open the **Floating Chat Window** (`Ctrl + Shift + E`).
 2. Click the **Paperclip (`Add Attachment`)** button at the bottom-left of the input box.
 3. Choose **Pick Visual Element** (to inspect a window/control's UI hierarchy + screenshot) or **Take Screenshot** (to capture an image region).
    *(Tip: You can also bind global hotkeys for both actions in **Main Window → Settings → Shortcut**).*
 
-### Q7: How do I stop the Floating Text Selection Toolbar from popping up in a specific app (e.g., VS Code or a game)?
+### Q8: How do I stop the Floating Text Selection Toolbar from popping up in a specific app (e.g., VS Code or a game)?
 1. Open **Main Window → Settings → Text Selection**.
 2. Scroll down to the **Advanced** section:
    - To hide **only the popup toolbar** while still automatically attaching selected text when you open the Chat Window, add the app to **Toolbar-Excluded Applications**.
    - To completely disable text selection monitoring in that app, add it to **Excluded Applications**.
    - *(On Windows, enter the executable name like `Code.exe` or full path; on macOS, enter the Bundle ID like `com.microsoft.VSCode`).*
 
-### Q8: How do I save a Temporary Chat (`Ghost` mode) so it isn't lost?
+### Q9: How do I save a Temporary Chat (`Ghost` mode) so it isn't lost?
 - **While still inside the chat**: Click the highlighted **Ghost (`Temporary Chat`)** button in the top-right title bar of the Chat Window (or press **`Ctrl + G`**).
 - **From the History Drawer**: Press **`Ctrl + H`** to open the History Drawer, change the top-left filter dropdown from *Recent* to **Temporary**, hover over the chat (or right-click it), and click **Persist (`Save` icon)**.
 
-### Q9: How do I manually compress/summarize a long conversation when context tokens get high?
+### Q10: How do I manually compress/summarize a long conversation when context tokens get high?
 1. In the bottom-right of the Chat Window input box (next to the Send button), click the circular **Context Usage Ring**.
 2. In the popup flyout showing token usage, click **Compact Context**.

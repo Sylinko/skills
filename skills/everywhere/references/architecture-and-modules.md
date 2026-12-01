@@ -8,16 +8,18 @@ Everywhere targets **.NET 11** (`11.0.100`) and **C# 15** with **Runtime Async**
 | Assembly | Role & Responsibilities |
 | :--- | :--- |
 | `Everywhere.Abstractions` | Foundation interfaces, `RuntimeConstants`, `SkillSourceRoot` / `ISkillManager`, and shared primitives. |
-| `Everywhere.Core` | Application heart: Avalonia Views (`Views/`), ViewModels (`ViewModels/`), `ChatService`, `ChatPluginManager` & Built-in plugins, `KernelMixin` AI connectors, `StrategyEngine`, `SkillManager`, `PromptService` (`prompt.db`), `ChatDbContext` (`chat.db`), and `SettingsEngine`. |
+| `Everywhere.Core` | Application heart: Avalonia Views (`Views/`), ViewModels (`ViewModels/`), `ChatService`, `Harness` (`ModelSession`, `ChatHistoryBuilder`, `ToolOutputWriter`, `ToolResultCapture`, `ChatBackgroundJobManager`), `ChatPluginManager` & Built-in plugins, `StrategyEngine`, `SkillManager`, `PromptService` (`prompt.db`), `ChatDbContext` (`chat.db`), and `SettingsEngine`. |
 | `Everywhere.Automation` | Platform-neutral visual graph engine: `VisualElement`, `VisualContext`, Weighted BFS `Snapshot` pipeline, in-memory `Build` / `CompositeTarget` compression, `VisualQuery`, and text-selection monitoring contracts. |
+| `Everywhere.Media` & `Everywhere.Media.Abstractions` | Screen/audio capture and media helper abstractions. |
+| `Everywhere.Modding.*` & `Everywhere.Plugin.*` | Extensibility contracts, hosts (`Modding.Hosting`, `Plugin.Hosting`), packaging tools, and SDKs (`Everywhere.Modding.Sdk`). |
 | `Everywhere.ProcessIsolation` | Multi-process role orchestration (`Main`, `Input Host`, `Automation Host`, `--hosts-control`), authenticated RPC channel, peer verification, signed remote resource IDs, and typed exception transport. |
 | `Everywhere.Prompting` | Reusable model-facing structured prompt AST (`PromptNode`, `PromptCompactElement`) and renderers. |
-| `Everywhere.Terminal` | Cross-platform PTY terminal emulator (`TerminalSession`, `TerminalParser` VT/CSI/OSC 633, `ExecuteStrategy`, `TerminalRun`, `TerminalLineBuffer`). |
+| `Everywhere.Terminal` | Cross-platform PTY terminal emulator (`TerminalSession`, `TerminalParser` VT/CSI/OSC 633, `ExecuteStrategy`, `TerminalRun`, `TerminalLineBuffer`, `ITerminalOutputSink`). |
 | `Everywhere.Cloud` | OAuth client (`OAuthCloudClient`), official model catalog & AI Gateway, WebDAV/RFC 6578 sync infrastructure. |
 | `Everywhere.Watchdog` | Standalone child process supervisor that monitors registered process handles and cleans up orphaned hosts/processes on unexpected exit. |
 | `Everywhere.Windows` & `Everywhere.Windows.Interop` | Windows entry point, Win32 / UI Automation (`IVisualElementBackend`) implementation, `EverythingPlugin`, and Windows Task Scheduler Service Mode (`--hosts-control`). |
 | `Everywhere.Mac` | macOS entry point (`.NET macOS` workload), AppKit / AXUIElement accessibility backend, native non-activating panels (`MacOSNativePanels.md`), and `SystemPlugin`. |
-| `Everywhere.Linux` | Linux X11 / AT-SPI entry point and platform services. |
+| `Everywhere.Linux` | Linux X11 & Wayland (GNOME, Plasma, Hyprland) entry point, AT-SPI automation & selection monitoring, and `FdFindPlugin`. |
 
 ### Source Generators & Build Tooling
 - `Everywhere.Configuration.SourceGenerator`: Generates UI settings items (`[GeneratedSettingsItems]`) and AOT-friendly JSON patch descriptors for `SettingsEngine`.
@@ -60,14 +62,19 @@ Replaced legacy eager `get_visual_tree` dumps with a bounded two-phase pipeline 
 
 ---
 
-## 4. LLM Request Runtime & Error Handling (`docs/LLMRequests/`)
+## 4. Harness Runtime: Sessions, Context, Tool Spilling & Background Jobs
 
-- **Single Sequential Loop with Attempt Checkpoints (`KernelMixin.StreamRequestAsync`)**:
-  - Emits a small typed union: `ChatRequestUpdate.AttemptStarted(attemptNumber)`, `ChatRequestUpdate.Content(delta)`, and `ChatRequestUpdate.AttemptFailed(failure, retryDelay)`.
-  - Before attempt 1, `ChatService` checkpoints `AssistantChatMessage.Count` (source span count) and immutable message metadata.
-  - If an attempt fails and is eligible for retry, `ChatService` rolls back only the spans added after the checkpoint (via `Edit`/change-set so `ChatTurnPresentation` prunes `_activityRows` and `_outputRows` incrementally without rebuilding surviving UI rows), restores metadata, displays retry status, waits for `RetryDelay`, and starts the next attempt cleanly.
+- **Sequential Loop with Attempt Checkpoints (`ModelSessionFactory` & `ModelSession`)**:
+  - Replaces legacy SemanticKernel mixins under `Everywhere.Core/Harness/Sessions/` (`OpenAIModelSession`, `OpenAIResponsesModelSession`, `AnthropicModelSession`, `GoogleModelSession`, `GoogleInteractionsModelSession`, `MistralModelSession`, `OllamaModelSession`).
+  - `ModelSession.Requests.cs` emits typed `ChatRequestUpdate` events (`AttemptStarted`, `Content`, `AttemptFailed(failure, retryDelay)`) with HTTP access-point retry handling.
+  - Before attempt 1, `ChatService` checkpoints `AssistantChatMessage.Count` and immutable message metadata; retryable failures roll back only spans added after that checkpoint via incremental change sets so `ChatTurnPresentation` prunes `_activityRows` and `_outputRows` cleanly.
 - **Exception Normalization (`ChatExceptionNormalizer`)**:
-  - Extracts structured HTTP status, provider error codes, headers, and response bodies (`ChatExceptionEvidenceExtractor`) across OpenAI, Anthropic, Google, Mistral, and Ollama SDKs, classifying errors into actionable categories (rate limit, auth, quota, context length, transient network, provider overload) with localized user-facing messages.
+  - Extracts structured HTTP status, provider error codes, headers, and response bodies (`HttpErrorEvidence`) across OpenAI, Anthropic, Google, Mistral, and Ollama SDKs, classifying errors into actionable categories with localized user-facing messages.
+- **Context Projection & Image Normalization (`ChatHistoryBuilder` & `ChatImage`)**:
+  - Builds provider-ready MEAI history from durable spans, runs all non-snapshot images (including MCP tool images on both multimodal block and legacy paths) through `ChatImage.Read` (`1920px` max edge, EXIF orientation, PNG/JPEG encoding, `4 MiB` cap), and supports automatic `offloadedImages` eviction when requests approach context limits.
+- **Tool Output Spilling & Background Jobs (`ToolOutputWriter`, `ToolResultCapture`, `ChatBackgroundJobManager`)**:
+  - Oversized tool outputs spill lazily to workspace `.outputs/` files with `ToolContentBlock.SpillOutput` previews (using water-filling allocation across multi-block MCP results and Codex-style `structuredContent` fallback).
+  - Commands or tools supporting `SupportsBackgrounding` detach cleanly after their foreground budget expires, continuing under `RootChatContext.BackgroundJobs` (`bg-N`) and waking the conversation via `BackgroundJobNotificationChatMessage` (`<background-job>`).
 
 ---
 
@@ -78,7 +85,7 @@ Replaced legacy eager `get_visual_tree` dumps with a bounded two-phase pipeline 
   - `Detect` waits specifically for `OSC 633;B` (`CommandReady`), not just any OSC 633 sequence.
   - In **Rich** mode, `OSC 633;C` begins capturing into `activeRun.Output` (`TerminalLineBuffer`), and completion is signaled strictly by `OSC 633;D;<exitCode>` (never by output silence/idle, so `sleep 10` does not prematurely complete).
   - In **None** mode (when shell integration is unavailable), a synthetic `TerminalRun` is used with `ExitCode = null` and idle heuristics.
-- **Bounded `TerminalLineBuffer`**: Serves both the LLM (`run.OutputText`) and the Avalonia UI (`run.Output.CopyLines(maxVisibleLines, out version)`), trimming trailing blank lines automatically.
+- **Bounded `TerminalLineBuffer` & `ITerminalOutputSink`**: Serves both the LLM (`run.OutputText`) and the Avalonia UI (`run.Output.CopyLines(maxVisibleLines, out version)`), trimming trailing blank lines automatically. `TerminalExecuteOptions.OutputSink` streams lines evicted from scrollback and idempotently flushes remaining buffered tail lines outside the lock (with consumer exception isolation) on `Complete`, `Timeout`, `Cancel`, and `Fail`.
 
 ---
 
@@ -94,9 +101,9 @@ Replaced legacy eager `get_visual_tree` dumps with a bounded two-phase pipeline 
 ## 7. Dependency Patching Architecture (`docs/patches.md`)
 
 Everywhere uses three active strategies to customize upstream libraries without polluting public NuGet feeds:
-1. **Source Submodule Forks (`3rd/`)**: Used for heavy UI/serialization libraries (`shad-ui`, `Motion.Avalonia`, `ExpressionBinding.Avalonia`, `ClassicDiagnostics.Avalonia`).
+1. **Source Submodule Forks (`3rd/`)**: Used for heavy UI and SDK components (`shad-ui`, `ClassicDiagnostics.Avalonia`, `anthropic-sdk-csharp-patch`). *(Packages such as `Motion.Avalonia` and `ExpressionBinding.Avalonia` have migrated onto NuGet feeds.)*
 2. **Mirror Project Shadowing (`3rd/semantic-kernel-patch/`)**: Recompiles specific connectors (`Connectors.Google`, `Connectors.MistralAI`) by linking unmodified files from the upstream submodule and substituting only patched C# files.
 3. **Compile-Time Static IL Weaving (`patches/` + `src/Build.Patches.targets`)**:
-   - Uses `Everywhere.BuildTask.Patcher` (`MonoMod.Patcher`) during MSBuild `AfterTargets="ResolveAssemblyReferences"` to weave donor classes (`[MonoModPatch]`, `[MonoModReplace]`, `orig_Method` wrappers) directly into resolved third-party implementation DLLs (`Avalonia.Controls`, `Avalonia.Native`, `Avalonia.Win32`, `AvaloniaEdit`, `SemanticKernel`, `OllamaSharp`, `Microsoft.Extensions.AI.OpenAI`, `Anthropic`).
+   - Uses `Everywhere.BuildTask.Patcher` (`MonoMod.Patcher`) during MSBuild `AfterTargets="ResolveAssemblyReferences"` to weave donor classes (`[MonoModPatch]`, `[MonoModReplace]`, `orig_Method` wrappers) directly into resolved third-party implementation DLLs (`Avalonia.Controls`, `Avalonia.Native`, `Avalonia.Win32`, `AvaloniaEdit`, `Svg.Controls.Skia.Avalonia`, `SemanticKernel`, `OllamaSharp`, `Microsoft.Extensions.AI.OpenAI`, `Anthropic`).
    - Produces standard, statically rewritten DLLs with zero runtime Harmony hooking overhead, avoiding Windows Defender false positives and preserving Apple/Certum code signing.
    - *Boundary*: Framework references (`FrameworkReferenceName`, e.g., `Microsoft.macOS` with native Objective-C metadata token tables) are never woven by Cecil/MonoMod.

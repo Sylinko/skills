@@ -20,10 +20,6 @@ metadata:
 
 Keep context usage minimal by reading only the reference documents relevant to your current task.
 
-> **Path Resolution Rule for `read_file`**:
-> - **Inside Everywhere (`skill://` URI)**: If this file was loaded from `skill://<source>.everywhere-mod/SKILL.md` (e.g. `skill://builtin.everywhere-mod/SKILL.md`), pass `skill://<source>.everywhere-mod/references/<filename>.md` to `read_file`.
-> - **External Coding Agents (Filesystem)**: If this file was loaded from `<dir>/SKILL.md`, pass `<dir>/references/<filename>.md` to your file-reading tool.
-
 1. **[Project SDK, Manifest & Repository Packaging](references/project-sdk-and-packaging.md)**
    - **Read first when creating a mod project, configuring `.csproj` / `Everywhere.local.props`, or publishing packages/indexes.** Covers NuGet `<Project Sdk="Everywhere.Modding.Sdk/...">` vs. in-repo `<Import>`, all MSBuild properties (`EverywhereModId`, `EverywhereModEntryType`, `EverywhereHostVersion`, localizations, dependencies), `EverywherePack`, generated `manifest.json`, and `Everywhere.Modding.Sdk` CLI (`check`, `keygen`, `build-index`).
 2. **[Lifecycle, ModResource & Collectible Hot-Unload Rules](references/lifecycle-and-hot-unload.md)**

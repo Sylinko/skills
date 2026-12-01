@@ -1,6 +1,6 @@
 # Everywhere Development Workflow, Build & Coding Conventions
 
-Read this guide before modifying C# or AXAML code, adding localization strings, or running builds/tests in the Everywhere repository (`D:\Source\CSharp\Everywhere`).
+Read this guide before modifying C# or AXAML code, adding localization strings, or running builds/tests in the Everywhere repository.
 
 ---
 
@@ -53,7 +53,7 @@ Read this guide before modifying C# or AXAML code, adding localization strings, 
 ## 4. Localization (`Everywhere.I18N`)
 
 Everywhere uses source-generated localization APIs from `.resx` files (`src/Everywhere.I18N.SourceGenerator`):
-- **Persistent UI State**: Carry `IDynamicLocaleKey` (`DynamicLocaleKey`, `FormattedDynamicLocaleKey`, `AggregateDynamicLocaleKey`, or `DirectLocaleKey` for literal strings like paths) through models and RPC contracts, and bind via `{Binding MessageKey^}` in AXAML so live language switching works automatically.It supports MessagePack serialization—do not resolve it to a string before presentation.
+- **Persistent UI State**: Carry `IDynamicLocaleKey` (`DynamicLocaleKey`, `FormattedDynamicLocaleKey`, `AggregateDynamicLocaleKey`, or `DirectLocaleKey` for literal strings like paths) through models and RPC contracts, and bind via `{Binding MessageKey^}` in AXAML so live language switching works automatically. It supports MessagePack serialization—do not resolve it to a string before presentation.
 - **One-Shot Snapshots**: Use `LocaleKey.SomeKey.I18N()` only for transient snapshots such as Toast or Dialog text.
 - **Key Naming**: Name keys after their semantic meaning and owning area; prefix genuinely shared keys with `Common_`.
 - **Logs & CLI Output**: Keep diagnostic logs and CLI stdout/stderr in English; never use raw CLI output as a localized UI message contract.
@@ -79,11 +79,13 @@ dotnet build Everywhere.Windows.slnx
 # Run core unit tests
 dotnet test tests/Everywhere.Core.Tests/Everywhere.Core.Tests.csproj
 
-# Run specific test suites (e.g., Terminal, AI, Automation, ProcessIsolation, Patcher)
-dotnet test tests/Everywhere.Core.Tests/Everywhere.Core.Tests.csproj --no-restore --filter "FullyQualifiedName~Everywhere.Core.Tests.Terminal"
+# Run subsystem test suites (Terminal, AI, Automation, ProcessIsolation, Modding, Linux, Patcher)
+dotnet test tests/Everywhere.Terminal.Tests/Everywhere.Terminal.Tests.csproj
 dotnet test tests/Everywhere.AI.Tests/Everywhere.AI.Tests.csproj
 dotnet test tests/Everywhere.Automation.Tests/Everywhere.Automation.Tests.csproj
 dotnet test tests/Everywhere.ProcessIsolation.Tests/Everywhere.ProcessIsolation.Tests.csproj
+dotnet test tests/Everywhere.Modding.Tests/Everywhere.Modding.Tests.csproj
+dotnet test tests/Everywhere.Linux.Tests/Everywhere.Linux.Tests.csproj
 dotnet test tests/Everywhere.BuildTask.Patcher.Tests/Everywhere.BuildTask.Patcher.Tests.csproj
 ```
 
