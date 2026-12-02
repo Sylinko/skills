@@ -161,7 +161,7 @@ Built-in and community mods can expose public C# APIs or drop-in data folders fo
 
 ### Consuming Another Mod's API
 
-1. **Inspect the Target Mod's `README.md` & `manifest.json`**: Check its exact `Id`, compatible version range, exported assembly names, public types, and any non-code extension directories (such as custom JSON folders under its `DataDirectory`).
+1. **Inspect the Target Mod's `README.md` & `mod.json`**: Check its exact `Id`, compatible version range, exported assembly names, public types, and any non-code extension directories (such as custom JSON folders under its `DataDirectory`).
 2. **Declare the Dependency in `.csproj`**:
    ```xml
    <EverywhereModDependency Identity="vendor.provider-mod"

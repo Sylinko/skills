@@ -27,7 +27,7 @@ public interface IMod
 | `Stopping` | `CancellationToken` signaled **before** `DisposeAsync()` is called. Stop accepting new work immediately and observe it in loops/network calls. |
 | `StopReason` | `null` while active; `ModStopReason.Unload` during hot disable/update/uninstall; `ModStopReason.Exit` during normal process shutdown. Always check `StopReason` before touching UI dispatchers! |
 | `Mods` | `IModCatalog` (`IsAvailable(modId)`, `TryGetInfo(modId, out var info)`). Allows inspecting declared dependencies without creating strong object references across ALCs. |
-| `InstallationDirectory` | Read-only unpacked package directory (assets, `manifest.json`, binaries). Never write runtime state here. |
+| `InstallationDirectory` | Read-only unpacked package directory (assets, `mod.json`, binaries). Never write runtime state here. |
 | `DataDirectory` | Writable persistent directory shared across updates/rollbacks of the same `ModId`. Store `settings.json`, user configs, and caches here. |
 | `Register(object resource)` | Accepts `IDisposable` or `IAsyncDisposable` (prefers `IAsyncDisposable`). Queues handles to **reverse application changes** during `Unload` or failed `InitializeAsync`. Skipped during `ModStopReason.Exit`. Registration closes once stopping begins; late calls throw `InvalidOperationException`. |
 
@@ -97,24 +97,47 @@ Before shipping or accepting any mod, verify every item below:
 
 ---
 
-## 4. Writing Automated Unload Tests (`[AvaloniaTest]`)
+## 4. Writing Automated Unload Tests (`Everywhere.Modding.Testing.NUnit`)
 
-Every non-trivial mod—especially UI, theme, settings, or plugin mods—should include an integration test that loads the real packaged `.zip` (or build output) through `ModEngine`, exercises its features, unloads it (`ApplyAsync([])`), and confirms zero resident assemblies remain:
+Every non-trivial mod—especially UI, theme, settings, or plugin mods—should include a standalone test project (`<EverywhereModRole>Test</EverywhereModRole>` + `<EverywhereTestedMod>../MyMod/MyMod.csproj</EverywhereTestedMod>`) referencing **`Everywhere.Modding.Testing.NUnit`** (plus `NUnit`, `NUnit3TestAdapter`, and `Microsoft.NET.Test.Sdk`) and run under standard `dotnet test`. MSBuild automatically stages the mod via `EverywhereStage` without needing manual `.zip` packing.
 
 ```csharp
-[AvaloniaTest]
-public async Task MyMod_ExerciseAndUnload_CollectsCleanly()
+using Everywhere.Modding.Abstractions;
+using Everywhere.Modding.Testing;
+
+public sealed class MyModTests
 {
-    var started = await engine.ApplyAsync([myModDefinition]);
-    Assert.That(started.Status, Is.EqualTo(ModApplyStatus.Applied));
+    [EverywhereModTest]
+    public async Task MyMod_ExerciseAndUnload_CollectsCleanly()
+    {
+        var host = ModTestHost.Current;
+        Assert.That(host.Mods.TryGetInfo("alice.my_mod", out var info), Is.True);
+        Assert.That(info?.State, Is.EqualTo(ModState.Active));
 
-    // Exercise tools, settings view creation, UI rendering, etc.
-    await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.ContextIdle);
+        // Exercise tools, settings view creation, UI rendering, etc.
+        await host.DrainUIAsync();
 
-    var unloaded = await engine.ApplyAsync([]);
-    Assert.That(unloaded.Status, Is.EqualTo(ModApplyStatus.Applied));
-    Assert.That(unloaded.ResidentAssemblyNames, Is.Empty);
+        var unloaded = await host.ModManager.SetEnabledAsync("alice.my_mod", isEnabled: false);
+        await host.DrainUIAsync();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(unloaded.Status, Is.EqualTo(ModOperationStatus.Applied));
+            Assert.That(host.ModManager.IsRestartRequired, Is.False);
+            Assert.That(host.ModManager.RestartDiagnostics, Is.Empty);
+        }
+    }
 }
 ```
 
-Use `[AvaloniaTest]` from **`Avalonia.Headless.NUnit`** (configured with `[assembly: AvaloniaTestApplication(typeof(AvaloniaHeadlessTestApp))]` and `.UseHeadless(...)`) so `Application.Current` and `Dispatcher.UIThread` behave identically to the desktop host during sweep and GC retry passes.
+### Choosing the Right Test Entry Point (Avoiding UI Dispatcher Deadlocks)
+
+`Avalonia.Headless.HeadlessUnitTestSession` **only pumps `Dispatcher.UIThread` while executing inside `Dispatch(...)`**. If a plain `[Test]` calls `await ModTestHost.CreateAsync(...)` directly and then calls `host.ModManager.ImportLocalBatchAsync(...)` or `SetEnabledAsync(...)` outside `InvokeOnUIThreadAsync(...)`, any mod that dispatches work onto `Dispatcher.UIThread` during startup/retirement will stall until `CallbackTimeout` (10 s) and fail!
+
+Use the managed entry points so your test body always runs on the pumped UI dispatcher:
+
+1. **Default (`[EverywhereModTest]`)**: Auto-loads staged mods and runs the test method on `Dispatcher.UIThread`.
+2. **Deferred load (`[EverywhereModTest(AutoLoadStagedMods = false)]`)**: Ideal when you must seed files into `ModTestHost.Current.GetModDataDirectory("alice.my_mod")` or batch-import dependent mods before activation, while still staying inside the UI pump loop.
+3. **Custom DI overrides (`[Test]` + `ModTestHost.RunAsync(...)`)**: When replacing host services via `ModTestHostOptions.ConfigureServices` (e.g., substituting `IWatchdogManager` or `IModManager` with mocks), use `await ModTestHost.RunAsync(async host => { ... }, options)` rather than bare `CreateAsync`.
+
+> Note: Locate mod plugins by key (e.g. `NativePlugins.Any(p => p.Key == "mod.my_mod")`) because `ModTestHost` also registers Everywhere's built-in plugins. Keep synthetic dependent-mod fixture DLLs free of `NUnit`/`Everywhere.Modding.Testing.NUnit` references (use `PersistedAssemblyBuilder`).

@@ -1,6 +1,15 @@
 # Project SDK, Manifest & Repository Packaging
 
-Everywhere mods are built with **`Everywhere.Modding.Sdk`**, packaged as ZIP archives containing `manifest.json`, and optionally published to static HTTP/local repository indexes.
+Everywhere mods are built with **`Everywhere.Modding.Sdk`**, packaged as ZIP archives containing `mod.json`, tested with **`Everywhere.Modding.Testing.NUnit`**, and optionally published to static HTTP/local repository indexes.
+
+---
+
+## 0. Development Environment & Creator Tools
+
+1. **.NET 11 SDK**: Verify directly in your terminal with `dotnet --list-sdks` (`11.0.x` or preview matching the target Everywhere host). If missing, install the matching .NET 11 SDK (or `global.json`-compatible toolchain) via official `dotnet-install` / system package manager before running builds.
+2. **Host Path Discovery & Dev Host Lifecycle (`everywhere.creator`)**:
+   - When developing inside an AI session with Everywhere's built-in `everywhere.creator` mod enabled, call **`manage_mod_dev_host(action: "Status")`** first: it returns read-only host environment paths (`hostDirectory`, `hostDescriptorPath` / `mod-host.json`, `everywhereExecutablePath`, `userFolderPath`, `modSessionsDirectory`) alongside any running `--dev-host` sessions.
+   - Use **`manage_mod_dev_host`** (`Launch` | `Stop` | `Status`) to manage Watchdog-supervised isolated `--dev-host` instances with readable shared logs (`devhost.log`, `process.log`), and **`manage_mod`** (`List` | `ImportOrReload` | `Enable` | `Disable` | `Uninstall`, targeting `DevHost` or `Main`) to hot-reload and verify collectible unload.
 
 ---
 
@@ -97,7 +106,18 @@ Mods developed inside the `Sylinko/Everywhere` repository import the workspace S
 </Project>
 ```
 
-> **Note on Source Generators**: `Everywhere.I18N.SourceGenerator` (`src/Build.I18N.targets`) and `Everywhere.Configuration.SourceGenerator` (`[GeneratedSettingsItems]`) are currently workspace project analyzers inside `Sylinko/Everywhere`. Standalone external mods should use standard `.resx` `EmbeddedResource` files (`ResourceManagerLocaleResourceProvider` / `DirectLocaleKey`) and construct `SettingsItem` instances in C#, unless those analyzer packages are separately distributed.
+### 1.3 Bundled Build Tasks, Source Generators & Manual Host Package References
+
+`Everywhere.Modding.Sdk` bundles both the host-aligned Avalonia XAML build tasks (`Avalonia.Build.Tasks.dll`) and Roslyn analyzers/source generators out of the box—no workspace repository checkout is required:
+
+- **`Avalonia.Generators` & `Avalonia.Analyzers.CSharp`**: XAML name/property generators and Avalonia compile-time diagnostics.
+- **`CommunityToolkit.Mvvm.SourceGenerators`**: `[ObservableProperty]`, `[RelayCommand]`, `[ObservableRecipient]`, etc. (Roslyn 5.0 / .NET 11).
+- **`Everywhere.Configuration.SourceGenerator`**: Generates `[GeneratedSettingsItems]` / `[GeneratedSettingsDescriptor]` boilerplate for `IModSettingsRegistry`.
+- **`Everywhere.I18N.SourceGenerator`**: Generates strongly-typed `LocaleKey` accessors from `I18N/*.resx` (`AdditionalFiles` automatically wired by `BundledI18N.targets` when `EverywhereEnableI18N=true`; customize namespace via `<EverywhereI18NNamespace>`).
+
+> **Deduplication & Custom `NuGet.Config` (`sylinko-nuget-feed`)**:
+> - By default, mods and mod tests do **not** need manual `<PackageReference>` items for `Avalonia`, `CommunityToolkit.Mvvm`, `MessagePack`, `Everywhere.Core`, or custom NuGet feeds—everything comes from `$(EverywhereHost)` and `Everywhere.Modding.Sdk` (`Everywhere.Modding.Testing` also bundles host-aligned `Avalonia.Headless` and `Avalonia.HarfBuzz` internally).
+> - If a mod or mod test project **does** explicitly add `<PackageReference>` to Sylinko-customized host packages (such as Sylinko's `Avalonia` `12.2.0.1`, `MessagePack` `999.*`, `Porta.Pty`, `EverythingNetCore`, or `OfficeCLI`), configure **`https://nuget.sylinko.com/v3/index.json`** alongside `https://api.nuget.org/v3/index.json` with `<packageSourceMapping>` in `NuGet.Config` and keep versions aligned with the target Everywhere host. `Sdk.targets` automatically disables duplicate bundled analyzers/tasks when explicit packages are present, and `ModPackager` still excludes host-owned assemblies from `.zip` outputs.
 
 ---
 
@@ -127,7 +147,7 @@ During build (`EverywhereImportHost`), the SDK runs `Everywhere.Modding.Sdk impo
 
 | Property | Default / Purpose |
 | :--- | :--- |
-| `EverywhereModPlatform` | `universal` (omitted in `manifest.json` as `UniversalModEntry`). Set e.g. `win-x64`, `win-arm64`, `osx-x64`, `osx-arm64`, `linux-x64`, `linux-arm64` for platform-specific mods (`PlatformModEntry`). |
+| `EverywhereModPlatform` | `universal` (omitted in `mod.json` as `UniversalModEntry`). Set e.g. `win-x64`, `win-arm64`, `osx-x64`, `osx-arm64`, `linux-x64`, `linux-arm64` for platform-specific mods (`PlatformModEntry`). |
 | `EverywhereModCategory` | `general`. Recommended values: `appearance`, `productivity`, `search`, `automation`, `general`. Passed to `EverywherePack` outputs for index building. |
 | `EverywhereHostVersion` | NuGet version range for host compatibility (e.g. `[1.0.0,2.0.0-0)`). Required when referencing host implementation assemblies. |
 | `EverywhereModApiVersion` | NuGet version range for `Everywhere.Modding.Abstractions` contract compatibility. Auto-derived from host descriptor if omitted. |
@@ -179,14 +199,14 @@ During build (`EverywhereImportHost`), the SDK runs `Everywhere.Modding.Sdk impo
 dotnet build -c Release -t:EverywherePack
 ```
 
-The SDK stages files into `obj/.../everywhere-pack`, excludes host-owned and dependency-mod assemblies, validates all paths/URLs/licenses, computes integrity metadata, generates `manifest.json` (`schemaVersion: 1`), and emits `PackageCreated` JSON to stdout.
+The SDK first runs **`EverywhereStage`** (`mod-stage`) to materialize unpacked files into `obj/.../everywhere-stage`, excludes host-owned and dependency-mod assemblies, validates all paths/URLs/licenses, computes integrity metadata, generates `mod.json` (`schemaVersion: 1`), and then archives `$(EverywhereModPackagePath)` while emitting `PackageCreated` JSON to stdout.
 
 ### Validating & Publishing an Index via `Everywhere.Modding.Sdk` CLI
 
 The packaged SDK ships a command-line tool (`tools/net11.0/Everywhere.Modding.Sdk.dll`):
 
 ```bash
-# 1. Validate an unpacked mod directory's manifest.json
+# 1. Validate an unpacked mod directory's mod.json
 dotnet <sdk-tools-dir>/Everywhere.Modding.Sdk.dll check ./unpacked-mod
 
 # 2. Generate an ECDSA P-256 signing key pair (PEM private key + SPKI base64 public key)
