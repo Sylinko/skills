@@ -16,6 +16,18 @@ metadata:
 
 ---
 
+## Prerequisite: Enabling `Mod Creator` (`everywhere.creator`)
+
+Everywhere ships a built-in developer mod **`Mod Creator`** (zh-Hans: **模组创作套件**, ID: `everywhere.creator`) that exposes the **`manage_mod_dev_host`** and **`manage_mod`** AI tools for host path discovery, isolated Watchdog-supervised `--dev-host` testing, hot-reload verification, and safe installation into the primary instance.
+
+- **Opt-in by default (`EverywhereModDefaultEnabled=false`)**: Although `everywhere.creator` is bundled with Everywhere, it is **not installed or enabled by default**—it lives under **Mods → Discover** (模组 → 发现), **not** under **Mods → Installed** (已安装).
+- **If `manage_mod_dev_host` or `manage_mod` is missing from your tool list**:
+  1. **Do NOT improvise risky workarounds** (such as manually mutating `~/.everywhere` mod folders/state files or launching ad-hoc host processes to bypass `ModManager` / Dev Host).
+  2. Instruct the user to open the Everywhere Main Window → **Mods** (`Puzzle` icon) → **Discover** tab → find **Mod Creator** (`everywhere.creator`) → click **Install** (and confirm it is enabled). If it is already installed yet the tools remain unavailable, ask the user to verify the plugin is enabled under **Custom Assistants → Tool Settings** for the active assistant and continue once loaded.
+  3. Only fall back to manual `.zip` packaging (`dotnet build -c Release -t:EverywherePack`) + asking the user to import via **Mods → Import (`FileImport`) → Import `.zip` / Directory** when the user explicitly declines enabling `Mod Creator` or is developing outside Everywhere (e.g., in an external IDE or terminal).
+
+---
+
 ## How to Load Reference Documents (Progressive Disclosure)
 
 Keep context usage minimal by reading only the reference documents relevant to your current task.

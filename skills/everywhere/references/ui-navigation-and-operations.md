@@ -108,7 +108,7 @@ Located at the bottom of the Chat Window:
 ## 3. Main Window (`MainView`) — Sidebar Navigation & Pages
 
 Open the Main Window by **double-clicking the System Tray icon** (or right-clicking the Tray icon → **Open Main Window**).
-The left **Navigation Sidebar** (which collapses into a bottom navigation bar if the window is narrower than `700px`) contains **6 main sections** plus a **User Profile / Cloud Sync footer** at the bottom-left:
+The left **Navigation Sidebar** (which collapses into a bottom navigation bar if the window is narrower than `700px`) contains **7 main sections** plus a **User Profile / Cloud Sync footer** at the bottom-left:
 
 ```text
 Main Window Sidebar
@@ -117,6 +117,7 @@ Main Window Sidebar
 ├── 📖 Prompt Manager (BookText icon)
 ├── 🔨 Tools / Chat Plugins (Hammer icon)  --> [Built-in] | [Permissions & Approval] | [MCP Servers]
 ├── 📦 Skills (Box icon)
+├── 🧩 Mods (Puzzle icon)                  --> [Installed] | [Discover]
 ├── ⚙️ Settings (Cog icon, expandable)
 │    ├── Common (includes Network → Proxy)
 │    ├── Display
@@ -185,7 +186,17 @@ Inspect and manage external/user Agent Skills (`SKILL.md`) discovered across you
 - **Right Pane**:
   - Shows the skill's description, local `SKILL.md` file path, license, metadata table, validation diagnostics, and rendered Markdown body.
 
-### 3.6 Settings (`Cog` icon)
+### 3.6 Mods (`Puzzle` icon)
+Manage runtime mods, built-in opt-in modules, and external mod repositories (`ModPage`):
+- **Header Actions**:
+  - **Import (`FileImport` icon)**: Dropdown to **Import `.zip` Package** or **Import Directory** (local unpacked mod folder).
+  - **Manage Sources (`Database` icon)**: Add/remove repository source indexes and signing keys.
+  - **Refresh (`Refresh` icon)**: Re-fetch built-in and configured remote catalogs.
+- **Two Catalog Tabs** in the left pane (`360px`, with search box and Discover filter menu):
+  - **Installed**: Shows installed mods with quick enable/disable switches, update/rollback controls, uninstall, Overview/README, and per-mod Settings tabs.
+  - **Discover**: Shows built-in **opt-in** mods that are not enabled by default (such as **`Mod Creator`** / `everywhere.creator`) alongside remote repository mods—click **Install** to activate them.
+
+### 3.7 Settings (`Cog` icon)
 Clicking **Settings** expands **6 sub-pages** in the sidebar:
 1. **Common** (`Category` icon):
    - Software Update check button & Automatic Update toggle, Launch at Startup toggle, **Hosts Status** card & **Windows Service Mode** toggle (for interacting with Administrator windows on Windows), **Network → Proxy** (`ProxySettings` with three-state **`ProxyMode`**: *None*, *System*, *Custom* plus Endpoint, Bypass on Local, Bypass List, and Authentication), Update Channel (`Stable` / `Preview`), **Statistics**, **Diagnostic Data**, independent **Share Anonymous Activity** toggle, and Debug Features.
@@ -200,7 +211,7 @@ Clicking **Settings** expands **6 sub-pages** in the sidebar:
 6. **Text Selection** (`TextSelect` icon):
    - **Floating Toolbar** master toggle & live interactive preview, **Toolbar Opacity** & **Adaptive Fade**, **Freeform Chat Input** toggle, **Visible Action Count** & Action Manager, **Selection Assistant** (`HybridAssistant` selector defaulting to `Current Assistant`), **Automatic Chat Window Attachment** toggle, **Exclude Fullscreen Apps**, **Start Toolbar Chats as Temporary**, and **Excluded Applications** / **Toolbar-Excluded Applications** rule lists.
 
-### 3.7 Cloud Account & Chat Sync Footer (`UserProfilePresenter`)
+### 3.8 Cloud Account & Chat Sync Footer (`UserProfilePresenter`)
 Located at the **bottom-left corner of the Main Window sidebar**:
 - Clicking the user avatar/icon opens the **User Profile Flyout**:
   - **Logged Out**: Click **Login** to sign in to Everywhere Official Cloud via browser OAuth.
@@ -267,3 +278,9 @@ When guiding a user, give them the exact click path below:
 ### Q10: How do I manually compress/summarize a long conversation when context tokens get high?
 1. In the bottom-right of the Chat Window input box (next to the Send button), click the circular **Context Usage Ring**.
 2. In the popup flyout showing token usage, click **Compact Context**.
+
+### Q11: How do I enable `Mod Creator` (`everywhere.creator`) for mod development?
+1. Open the **Main Window** (double-click the System Tray icon).
+2. In the left sidebar, click **Mods** (`Puzzle` icon).
+3. Switch to the **Discover** tab (built-in opt-in mods do not appear in **Installed** until installed), find **Mod Creator** (`everywhere.creator`), and click **Install**.
+4. Confirm its switch is enabled (and check **Custom Assistants → Tool Settings** if the active assistant restricts tools) so `manage_mod_dev_host` and `manage_mod` become available.
