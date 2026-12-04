@@ -49,12 +49,13 @@ Once `Everywhere.Modding.Sdk` is published to NuGet, external mod projects refer
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="Assets/Icon.svg" />
     <Content Include="LICENSE" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>
 ```
+
+> **Note on icons**: `<EverywhereModIcon>Assets/Icon.svg</EverywhereModIcon>` automatically packs the icon file into your mod package directory (`Assets/Icon.svg`) for `ModManager` and index tools. You do **not** need `<EmbeddedResource Include="Assets/Icon.svg" />`—runtime code such as `ModChatPlugin.BeautifulIcon` can read the file directly from `Path.Combine(context.InstallationDirectory, "Assets", "Icon.svg")` (or `.png`) to avoid duplicating the asset inside the DLL.
 
 You can also use the explicit `<Sdk>` element if you need property evaluation before `Sdk.props`:
 
@@ -139,7 +140,7 @@ During build (`EverywhereImportHost`), the SDK runs `Everywhere.Modding.Sdk impo
 
 | Property | Validation / Notes |
 | :--- | :--- |
-| `EverywhereModId` | Lowercase identifier matching `^[a-z0-9]+(?:[._-][a-z0-9]+)*$` (e.g. `alice.translator`). **Never use `everywhere.*` or `sylinko.*`** — those are reserved for official mods. |
+| `EverywhereModId` | Lowercase identifier matching `^[a-z0-9]+(?:[._-][a-z0-9]+)*$` (e.g. `alice.translator`). **Never use exact `everywhere`, prefixes `everywhere.` / `everywhere-` / `everywhere_`, or any identifier containing `sylinko`** — those are reserved for official mods. |
 | `Version` | Valid SemVer string (e.g. `1.0.0`, `1.2.0-beta.1`). |
 | `EverywhereModEntryType` | Full CLR type name of your public `IMod` class (e.g. `Alice.Translator.TranslatorMod`). |
 
@@ -153,7 +154,7 @@ During build (`EverywhereImportHost`), the SDK runs `Everywhere.Modding.Sdk impo
 | `EverywhereModApiVersion` | NuGet version range for `Everywhere.Modding.Abstractions` contract compatibility. Auto-derived from host descriptor if omitted. |
 | `EverywhereModPackagePath` | Output `.zip` path. Default: `$(OutputPath)$(EverywhereModId)-$(Version).zip`. |
 | `EverywhereModAuthor` | Display author/publisher name (cannot be whitespace if specified). |
-| `EverywhereModIcon` | Package-relative icon path (`.svg`, `.png`, `.jpg`, `.jpeg`, or `.webp`), e.g. `Assets/Icon.svg`. |
+| `EverywhereModIcon` | Package-relative icon path (`.svg`, `.png`, `.jpg`, `.jpeg`, or `.webp`), e.g. `Assets/Icon.svg`. Must be `<= 32 KiB` when building inline `release`-layout repository indexes. |
 | `EverywhereModHomepage` | Absolute `http://` or `https://` URL without embedded credentials. |
 | `EverywhereModRepository` | Absolute `http://` or `https://` URL of the mod's source repository. |
 | `EverywhereModRepositoryDirectory` | Relative path inside the monorepo if applicable (e.g. `mods/my-mod`). |
@@ -245,5 +246,5 @@ dotnet <sdk-tools-dir>/Everywhere.Modding.Sdk.dll build-index ./repo-spec.json .
 }
 ```
 
-- `layout`: `"directory"` copies archives and generates sidecar assets into the output directory; `"release"` targets external release artifact URLs (`releaseTag` / `artifactUrl`).
+- `layout`: `"directory"` copies archives and generates sidecar assets into the output directory; `"release"` targets external release artifact URLs (`releaseTag` / `artifactUrl`), inlines icons `<= 32 KiB`, exports flattened localized READMEs/license/third-party notices under `release-assets/<tag>/` (`../<tag>/<asset>`), and rejects duplicate release tags globally.
 - When signed with `private-key-pem`, `ModIndexBuilder` writes an ECDSA P-256 signature verified by Everywhere's `ModArtifactVerifier` when users add your repository URL + public key in **Mods → Sources**.

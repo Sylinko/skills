@@ -182,3 +182,33 @@ When publishing a library or platform mod intended for downstream mods to extend
 - Keep registration methods static or host-service-backed, validate arguments eagerly, and **return an opaque `IDisposable` or `IAsyncDisposable` token** rather than asking consumers to call `Unregister(instance)`.
 - Store only lightweight metadata or weak/removable entries so disposing the returned token removes every reference to the consumer mod's types, delegates, and `AssemblyLoadContext`.
 - Notify subscribers via clean events (`Changed`) and document your mod ID, exported `Assemblies`, required `<EverywhereModDependency>` snippet, and minimal registration example in your mod's `README.md`.
+
+---
+
+## 5. Advanced / Non-Public Host Integration
+
+When documented public APIs cannot yet express a needed behavior, choose the **least invasive** integration mechanism and keep every runtime side effect strictly reversible:
+
+### Escalation Order
+
+1. **Public host APIs, DI services, and cross-mod dependencies**: Always prefer `context.Services`, official registries, or another mod's public API first.
+2. **Avalonia logical/visual tree, `Styles`, and `ResourceDictionary` overrides**: For UI adjustments, prefer attaching styles, attached behaviors, or tree queries cleanly over patching UI methods.
+3. **Targeted non-public member access**:
+   - Standard .NET reflection (`BindingFlags.NonPublic`) for infrequent setup lookups (avoid polluting shared caches such as `JsonSerializerOptions.Default`).
+   - **`[UnsafeAccessor]`** (.NET 8+) for zero-overhead, trim-friendly access to known non-public fields, properties, or methods when hot paths matter.
+   - Compile-time **`IgnoresAccessChecksTo`** (for example via an `IgnoresAccessChecksTo` / `InternalsVisibleTo`-style source/attribute generator) when calling `internal` host members (`Everywhere.Core`, etc.) cleanly from typed C# code.
+4. **Runtime method or IL detouring (`MonoMod.RuntimeDetour`)**: Reach for `Hook` or `ILHook` only when intercepting or altering existing host execution behavior is strictly required.
+
+### Preserving Reversibility & Hot Reload with `MonoMod.RuntimeDetour`
+
+Verified practice shows that `MonoMod.RuntimeDetour` **can cleanly reverse its side effects and support hot reload** when managed properly:
+
+- Keep references to every created `Hook` / `ILHook` (`IDisposable`) and pass them (or a composite disposable) to `context.Register(...)`—or dispose them deterministically in `DisposeAsync()` when `context.StopReason == ModStopReason.Unload`.
+- Never store strong references to mod instances, delegates, or types inside host-side static dictionaries or uncollected closures; clear any temporary static delegate slots upon disposal.
+
+### Mandatory Boundaries & Compatibility Caveats
+
+- **Platform integrity red lines**: Never use reflection, `[UnsafeAccessor]`, `IgnoresAccessChecksTo`, or `MonoMod.RuntimeDetour` to modify, conceal, spoof, intercept, replace, or bypass any of the **5 protected subsystems** in [Mod Ecosystem & Acceptable Use Policy Section 6](mod-policy-and-guidelines.md#6-platform-integrity-and-security-boundaries) (Account/Auth, Cloud Sync, Official Model Gateway, Mod Verification/Signing, and Official Links/Attribution/Sponsorship).
+- **Licensing boundary**: Remember that interacting beyond Everywhere's documented public interfaces may fall outside the scope of the GNU AGPLv3 Mod Interface Additional Permission (see Policy Section 2.3 and Section 6).
+- **Version pinning & graceful fallback**: Non-public host members carry no backward-compatibility guarantee across releases. Restrict `<EverywhereHostVersion>` to the verified host range and fail cleanly when an expected internal member or signature changes.
+- **Suggest upstream APIs**: If a missing public extension point or host/Avalonia limitation forces non-public workarounds (or blocks clean hot unload), consider opening an Issue or PR on `Sylinko/Everywhere`.
