@@ -203,6 +203,7 @@ When documented public APIs cannot yet express a needed behavior, choose the **l
 
 Verified practice shows that `MonoMod.RuntimeDetour` **can cleanly reverse its side effects and support hot reload** when managed properly:
 
+- **Use the host-provided `MonoMod.RuntimeDetour` (do NOT bundle or ILRepack it)**: `Everywhere.Core` ships `MonoMod.RuntimeDetour` in the host's non-collectible `Default` `AssemblyLoadContext`, and `EverywhereImportHost` imports its compile-time reference automatically. Never bundle, copy, or ILRepack `MonoMod.RuntimeDetour` (or its `MonoMod.*` transitive assemblies) into your mod `.zip`—loading MonoMod inside a collectible mod ALC fails during proxy generation (`Resolving to a collectible assembly is not supported`), can introduce assembly reference cycles, and conflicts with shared host detour coordination.
 - Keep references to every created `Hook` / `ILHook` (`IDisposable`) and pass them (or a composite disposable) to `context.Register(...)`—or dispose them deterministically in `DisposeAsync()` when `context.StopReason == ModStopReason.Unload`.
 - Never store strong references to mod instances, delegates, or types inside host-side static dictionaries or uncollected closures; clear any temporary static delegate slots upon disposal.
 

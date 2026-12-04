@@ -117,7 +117,7 @@ Mods developed inside the `Sylinko/Everywhere` repository import the workspace S
 - **`Everywhere.I18N.SourceGenerator`**: Generates strongly-typed `LocaleKey` accessors from `I18N/*.resx` (`AdditionalFiles` automatically wired by `BundledI18N.targets` when `EverywhereEnableI18N=true`; customize namespace via `<EverywhereI18NNamespace>`).
 
 > **Deduplication & Custom `NuGet.Config` (`sylinko-nuget-feed`)**:
-> - By default, mods and mod tests do **not** need manual `<PackageReference>` items for `Avalonia`, `CommunityToolkit.Mvvm`, `MessagePack`, `Everywhere.Core`, or custom NuGet feeds—everything comes from `$(EverywhereHost)` and `Everywhere.Modding.Sdk` (`Everywhere.Modding.Testing` also bundles host-aligned `Avalonia.Headless` and `Avalonia.HarfBuzz` internally).
+> - By default, mods and mod tests do **not** need manual `<PackageReference>` items for `Avalonia`, `CommunityToolkit.Mvvm`, `MessagePack`, `MonoMod.RuntimeDetour`, `Everywhere.Core`, or custom NuGet feeds—everything comes from `$(EverywhereHost)` and `Everywhere.Modding.Sdk` (`Everywhere.Modding.Testing` also bundles host-aligned `Avalonia.Headless` and `Avalonia.HarfBuzz` internally). In particular, do **not** manually bundle, copy, or ILRepack `MonoMod.RuntimeDetour` into a mod `.zip`: it must resolve from the host's non-collectible `Default` `AssemblyLoadContext`.
 > - If a mod or mod test project **does** explicitly add `<PackageReference>` to Sylinko-customized host packages (such as Sylinko's `Avalonia` `12.2.0.1`, `MessagePack` `999.*`, `Porta.Pty`, `EverythingNetCore`, or `OfficeCLI`), configure **`https://nuget.sylinko.com/v3/index.json`** alongside `https://api.nuget.org/v3/index.json` with `<packageSourceMapping>` in `NuGet.Config` and keep versions aligned with the target Everywhere host. `Sdk.targets` automatically disables duplicate bundled analyzers/tasks when explicit packages are present, and `ModPackager` still excludes host-owned assemblies from `.zip` outputs.
 
 ---
@@ -126,10 +126,10 @@ Mods developed inside the `Sylinko/Everywhere` repository import the workspace S
 
 During build (`EverywhereImportHost`), the SDK runs `Everywhere.Modding.Sdk import` against `$(EverywhereHost)`:
 1. Reads `mod-host.json` (`ModHostDescriptor`: `hostVersion`, `modApiVersion`, `framework`, `runtimeIdentifier`, `entryAssembly`).
-2. Resolves all compile-time host assemblies (framework runtime, `Everywhere.Modding.Abstractions.dll`, `Everywhere.Core.dll`, Avalonia, ShadUI, Microsoft.Extensions.AI, etc.) with `Private="false"` so they are **never copied into your mod package**.
+2. Resolves all compile-time host assemblies (framework runtime, `Everywhere.Modding.Abstractions.dll`, `Everywhere.Core.dll`, Avalonia, ShadUI, `MonoMod.RuntimeDetour`, Microsoft.Extensions.AI, etc.) with `Private="false"` so they are **never copied into your mod package**.
 3. During `EverywherePack`, `ModPackager` inspects your compiled DLL's assembly references:
    - If your mod uses **only** `Everywhere.Modding.Abstractions` and .NET runtime contracts, `EverywhereHostVersion` is optional (only `EverywhereModApiVersion` is checked).
-   - If your mod references host implementation assemblies (such as `Everywhere.Core`, `Avalonia`, `ShadUI`, etc.), **`EverywhereHostVersion` is required** (`MissingHostRange` error if omitted) and must match the build host (`BuildHostOutsideRange` if mismatched).
+   - If your mod references host implementation assemblies (such as `Everywhere.Core`, `Avalonia`, `ShadUI`, `MonoMod.RuntimeDetour`, etc.), **`EverywhereHostVersion` is required** (`MissingHostRange` error if omitted) and must match the build host (`BuildHostOutsideRange` if mismatched).
    - `EverywhereModApiVersion` defaults from `mod-host.json` as `[<major>.<minor>.<patch>,<major+1>.0.0-0)` (or exact `[<prerelease>]` for prerelease APIs).
 
 ---
