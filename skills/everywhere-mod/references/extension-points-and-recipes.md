@@ -155,7 +155,40 @@ context.Register(
 
 ---
 
-## 4. Consuming Dependencies & Designing Extensible Mod APIs
+## 4. Registering Custom Web Search Providers (`IWebSearchEngineRegistry`)
+
+Mods can register custom web search engines selectable in **Settings → Plugins → Web** and the chat quick-settings selector by implementing `IWebSearchEngineProvider` (or subclassing `ApiKeyWebSearchEngineProvider`, `OptionalApiKeyWebSearchEngineProvider`, or `ThirdPartyWebSearchEngineProvider`) and registering with `IWebSearchEngineRegistry`.
+
+1. **Create a Connector (`IWebSearchEngineConnector` or `WebSearchClient<TResponse>`)**:
+   - Subclass `WebSearchClient<TResponse>` (from `Everywhere.Web`) for standard REST APIs with a source-generated `JsonTypeInfo<TResponse>`, or implement `IWebSearchEngineConnector` directly for custom protocols (such as MCP over HTTP).
+   - Never expose API keys in error messages or logs; surface upstream HTTP errors as `HttpRequestException` or localized `HandledException`.
+2. **Create a Provider (`IWebSearchEngineProvider`)**:
+   - Subclass `ApiKeyWebSearchEngineProvider` (required key) or `OptionalApiKeyWebSearchEngineProvider` (optional key) when reusing `Settings.Plugin.WebSearchEngine.ApiKeys` (`settings.Plugin.WebSearchEngine.ApiKeys`).
+   - Supply a stable, non-empty provider `Id` without leading/trailing whitespace (`"Official"` is reserved and duplicate case-insensitive IDs are rejected).
+   - Pass a `file:///` URI for `IconUrl` pointing to a packaged asset under `context.InstallationDirectory`, or `null` to display the host's default web search icon.
+3. **Persist Settings & Dispose Safely**:
+   - Open mod-owned settings directly on the provider (or a companion settings model) via `context.OpenSettingsAsync(...)` with a local `[GeneratedSettingsDescriptor]` and `[JsonSerializable]` context—never mutate `Settings.Plugin.WebSearchEngine.Providers` directly.
+   - Register via `context.Services.GetRequiredService<IWebSearchEngineRegistry>().RegisterProvider(provider)`.
+   - In `DisposeAsync()`, await the registration's `DisposeAsync()` on `Dispatcher.UIThread` when `StopReason != ModStopReason.Exit` (draining any in-flight `SearchAsync` calls and detaching UI bindings) **before** disposing `SettingsEngine<T>`.
+
+```csharp
+var hostSettings = context.Services.GetRequiredService<Settings>();
+var provider = new MySearchEngineProvider(hostSettings.Plugin.WebSearchEngine.ApiKeys, iconUrl);
+
+_settings = await context.OpenSettingsAsync(
+        provider,
+        new SemanticVersion(1),
+        MySearchJsonSerializerContext.Default.Options,
+        new MySearchSettingsDescriptors(),
+        cancellationToken: cancellationToken)
+    .ConfigureAwait(false);
+
+_registration = context.Services.GetRequiredService<IWebSearchEngineRegistry>().RegisterProvider(provider);
+```
+
+---
+
+## 5. Consuming Dependencies & Designing Extensible Mod APIs
 
 Built-in and community mods can expose public C# APIs or drop-in data folders for other mods to build upon. Because Everywhere loads each mod from its own catalog and package, **the authoritative specification for any specific mod's API lives in that mod's own `README.md`** (visible in Everywhere's Mod Details page or packed inside its `.zip` archive), not in this general SDK guide.
 
@@ -185,7 +218,7 @@ When publishing a library or platform mod intended for downstream mods to extend
 
 ---
 
-## 5. Advanced / Non-Public Host Integration
+## 6. Advanced / Non-Public Host Integration
 
 When documented public APIs cannot yet express a needed behavior, choose the **least invasive** integration mechanism and keep every runtime side effect strictly reversible:
 

@@ -82,6 +82,7 @@ dotnet build -c Release -t:EverywherePack
 | Goal | Host API / Entry | Reversal Registration |
 | :--- | :--- | :--- |
 | **AI Chat Tools** | Subclass `ModChatPlugin`, register via `IChatPluginManager.RegisterChatPlugin(...)` | `context.Register(...)` or `DisposeAsync` (use UI thread on `Unload`, skip dispatcher on `Exit`) |
+| **Web Search Providers** | Implement `IWebSearchEngineProvider` (or subclass `ApiKeyWebSearchEngineProvider` / `OptionalApiKeyWebSearchEngineProvider`) + register via `IWebSearchEngineRegistry.RegisterProvider(...)` | Dispose handle before flushing `OpenSettingsAsync(...)` (`Dispatcher.UIThread.InvokeAsync` on `Unload`, direct await on `Exit`) |
 | **Persistent Settings** | `await context.OpenSettingsAsync(...)` (`SettingsEngine<T>`) | Dispose & flush inside `IMod.DisposeAsync()` (`finally` block) for both `Unload` and `Exit` |
 | **Mod Settings UI** | `IModSettingsRegistry.Register(context, () => settings.SettingsItems)` | Dispose in `IMod.DisposeAsync()` before saving final settings |
 | **Sidebar Navigation Page** | `MainViewModel.RegisterNavigationItem(IMainViewNavigationTopLevelItem)` on `Dispatcher.UIThread` | Pass returned `IAsyncDisposable` to `context.Register(...)` |
