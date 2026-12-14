@@ -156,7 +156,7 @@ During build (`EverywhereImportHost`), the SDK runs `Everywhere.Modding.Sdk impo
 | `EverywhereModApiVersion` | NuGet version range for `Everywhere.Modding.Abstractions` contract compatibility. Auto-derived from host descriptor if omitted. |
 | `EverywhereModPackagePath` | Output `.zip` path. Default: `$(OutputPath)$(EverywhereModId)-$(Version).zip`. |
 | `EverywhereModAuthor` | Display author/publisher name (cannot be whitespace if specified). |
-| `EverywhereModIcon` | Package-relative icon path (`.svg`, `.png`, `.jpg`, `.jpeg`, or `.webp`), e.g. `Assets/Icon.svg`. Must be `<= 32 KiB` when building inline `release`-layout repository indexes. |
+| `EverywhereModIcon` | Package-relative icon path (`.svg`, `.png`, `.jpg`, `.jpeg`, or `.webp`), e.g. `Assets/Icon.svg`. Emitted as an external icon asset up to `256 KiB` in `format: 2` indexes (legacy `format: 1` inline limit is `32 KiB`). |
 | `EverywhereModHomepage` | Absolute `http://` or `https://` URL without embedded credentials. |
 | `EverywhereModRepository` | Absolute `http://` or `https://` URL of the mod's source repository. |
 | `EverywhereModRepositoryDirectory` | Relative path inside the monorepo if applicable (e.g. `mods/my-mod`). |
@@ -223,7 +223,7 @@ dotnet <sdk-tools-dir>/Everywhere.Modding.Sdk.dll build-index ./repo-spec.json .
 
 ```json
 {
-  "format": 1,
+  "format": 2,
   "id": "alice.mods",
   "title": {
     "en": "Alice's Mod Repository",
@@ -234,6 +234,7 @@ dotnet <sdk-tools-dir>/Everywhere.Modding.Sdk.dll build-index ./repo-spec.json .
   },
   "mirrors": [],
   "layout": "directory",
+  "inlineVersionLimit": 1,
   "packages": [
     {
       "path": "./artifacts/alice.translator-1.0.0.zip",
@@ -248,5 +249,7 @@ dotnet <sdk-tools-dir>/Everywhere.Modding.Sdk.dll build-index ./repo-spec.json .
 }
 ```
 
-- `layout`: `"directory"` copies archives and generates sidecar assets into the output directory; `"release"` targets external release artifact URLs (`releaseTag` / `artifactUrl`), inlines icons `<= 32 KiB`, exports flattened localized READMEs/license/third-party notices under `release-assets/<tag>/` (`../<tag>/<asset>`), and rejects duplicate release tags globally.
-- When signed with `private-key-pem`, `ModIndexBuilder` writes an ECDSA P-256 signature verified by Everywhere's `ModArtifactVerifier` when users add your repository URL + public key in **Mods → Sources**.
+- `layout`: `"directory"` copies archives, icons (`icons/<modId><ext>`), and cold version shards (`versions/<modId>.json`) into the output directory; `"release"` targets external release artifact URLs (`releaseTag` / `artifactUrl`), extracts flattened icons (`../<latestTag>/icon<ext>`), READMEs, licenses, and third-party notices under `release-assets/<tag>/` (`../<tag>/<asset>`), emits hash-anchored cold shards under `release-assets/<modId>/versions.<sha8>.json` (`../<modId>/versions.<sha8>.json`), and rejects duplicate release tags globally.
+- `inlineVersionLimit`: Defaults to `1` for `format: 2` (retaining channel-assigned versions plus the newest `1` version inline in `index.json`, and sharding older versions into `versionsUrl` anchored by `versionsSha256` and `totalVersionCount`).
+- When signed with `private-key-pem`, `ModIndexBuilder` writes an ECDSA P-256 signature (`everywhere-mod-index-v2\n` canonical `JsonNode` payload for `format: 2`) verified by Everywhere's `ModArtifactVerifier` when users add your repository URL + public key in **Mods → Sources**.
+- **GitHub discovery topics**: Add the **`everywhere-mod`** GitHub repository topic on individual mod repositories and **`everywhere-mod-registry`** on self-hosted index repositories so community sources are easy to discover. See [`docs/Modding/RepositoryIndexV2.md`](../../docs/Modding/RepositoryIndexV2.md) for the full `format: 2` schema, `revocations.json`, `provenance`, and `abuseReportUrl` specification.
