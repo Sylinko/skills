@@ -47,12 +47,14 @@ Keep context usage minimal by reading only the reference documents relevant to y
 
 ### Minimal External Mod `.csproj` (`Everywhere.Modding.Sdk`)
 
+Always resolve and use the **latest** published `<sdk-version>` from NuGet.org dynamically rather than hardcoding a guessed version (`dotnet package search Everywhere.Modding.Sdk --source https://api.nuget.org/v3/index.json --prerelease --exact-match` or `https://api.nuget.org/v3-flatcontainer/everywhere.modding.sdk/index.json`), and align `<EverywhereHostVersion>` with the target host's `mod-host.json` (`[1.0.0-0,2.0.0-0)` includes `1.0.0-*` canary/prerelease builds as well as `1.x` stable releases):
+
 ```xml
-<Project Sdk="Everywhere.Modding.Sdk/1.0.0">
+<Project Sdk="Everywhere.Modding.Sdk/<sdk-version>">
 
   <PropertyGroup>
     <Version>1.0.0</Version>
-    <EverywhereHostVersion>[1.0.0,)</EverywhereHostVersion>
+    <EverywhereHostVersion>[1.0.0-0,2.0.0-0)</EverywhereHostVersion>
     <EverywhereModId>alice.hello</EverywhereModId>
     <EverywhereModCategory>general</EverywhereModCategory>
     <EverywhereModEntryType>Alice.Hello.HelloMod</EverywhereModEntryType>

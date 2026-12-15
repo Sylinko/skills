@@ -106,7 +106,7 @@ Before shipping or accepting any mod, verify every item below:
 
 ## 4. Writing Automated Unload Tests (`Everywhere.Modding.Testing.NUnit`)
 
-Every non-trivial mod—especially UI, theme, settings, or plugin mods—should include a standalone test project (`<EverywhereModRole>Test</EverywhereModRole>` + `<EverywhereTestedMod>../MyMod/MyMod.csproj</EverywhereTestedMod>`) referencing **`Everywhere.Modding.Testing.NUnit`** (plus `NUnit`, `NUnit3TestAdapter`, and `Microsoft.NET.Test.Sdk`) and run under standard `dotnet test`. MSBuild automatically stages the mod via `EverywhereStage` without needing manual `.zip` packing.
+Every non-trivial mod—especially UI, theme, settings, or plugin mods—should include a standalone test project using `Everywhere.Modding.Sdk/<sdk-version>` (`<EverywhereModRole>Test</EverywhereModRole>` + `<EverywhereTestedMod>../MyMod/MyMod.csproj</EverywhereTestedMod>`) with the latest **`Everywhere.Modding.Testing.NUnit`** (`dotnet add package Everywhere.Modding.Testing.NUnit --prerelease`, plus `Microsoft.NET.Test.Sdk` and `NUnit3TestAdapter`) and run under standard `dotnet test`. MSBuild automatically stages the mod via `EverywhereStage` without needing manual `.zip` packing.
 
 ```csharp
 using Everywhere.Modding.Abstractions;

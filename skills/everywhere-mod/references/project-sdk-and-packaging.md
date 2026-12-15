@@ -12,6 +12,9 @@ Everywhere mods are built with **`Everywhere.Modding.Sdk`**, packaged as ZIP arc
    - **When `manage_mod_dev_host` / `manage_mod` are missing in your tool list**: Do **not** invent ad-hoc workarounds (such as manually mutating `~/.everywhere` mod directories/state files or bypassing Dev Host on the live primary instance). Pause before testing/installing and guide the user to enable **Mod Creator** under **Mods → Discover** first; only fall back to `dotnet build -c Release -t:EverywherePack` + manual UI import if the user declines or works outside Everywhere.
    - Once enabled, call **`manage_mod_dev_host(action: "Status")`** first: it returns read-only host environment paths (`hostDirectory`, `hostDescriptorPath` / `mod-host.json`, `everywhereExecutablePath`, `userFolderPath`, `modSessionsDirectory`) alongside any running `--dev-host` sessions.
    - Use **`manage_mod_dev_host`** (`Launch` | `Stop` | `Status`) to manage Watchdog-supervised isolated `--dev-host` instances with readable shared logs (`devhost.log`, `process.log`), and **`manage_mod`** (`List` | `ImportOrReload` | `Enable` | `Disable` | `Uninstall`, targeting `DevHost` or `Main`) to hot-reload and verify collectible unload.
+3. **Always Resolve Latest Package Versions & Self-Inspect On-Disk Artifacts**:
+   - **Never guess or hardcode stale SDK/package versions**: Query NuGet.org dynamically for the latest `Everywhere.Modding.Sdk` (`dotnet package search Everywhere.Modding.Sdk --source https://api.nuget.org/v3/index.json --prerelease --exact-match` or `https://api.nuget.org/v3-flatcontainer/everywhere.modding.sdk/index.json`), and add library/test packages via `dotnet add package <PackageId> --prerelease` (omit `--prerelease` once targeting stable releases only).
+   - **Treat installed artifacts as the ground truth**: Inspect `<EverywhereHost>/mod-host.json` (`Contents/MonoBundle/mod-host.json` on macOS) for the exact `hostVersion`, `modApiVersion`, and exported host assemblies; inspect `Sdk/Sdk.props`, `Sdk/Sdk.targets`, and `Sdk/ModTest.targets` inside the restored NuGet package cache (`~/.nuget/packages/everywhere.modding.sdk/<sdk-version>/`) for every supported `<EverywhereMod*>` property/item; and invoke `dotnet <sdk-tools-dir>/Everywhere.Modding.Sdk.dll` with no arguments to print the live CLI command synopsis.
 
 ---
 
@@ -19,14 +22,14 @@ Everywhere mods are built with **`Everywhere.Modding.Sdk`**, packaged as ZIP arc
 
 ### 1.1 External Community Mods (NuGet MSBuild SDK — Recommended)
 
-Once `Everywhere.Modding.Sdk` is published to NuGet, external mod projects reference it as an MSBuild Project SDK:
+External mod projects reference the latest `<sdk-version>` of `Everywhere.Modding.Sdk` from NuGet.org as an MSBuild Project SDK:
 
 ```xml
-<Project Sdk="Everywhere.Modding.Sdk/1.0.0">
+<Project Sdk="Everywhere.Modding.Sdk/<sdk-version>">
 
   <PropertyGroup>
     <Version>1.0.0</Version>
-    <EverywhereHostVersion>[1.0.0,)</EverywhereHostVersion>
+    <EverywhereHostVersion>[1.0.0-0,2.0.0-0)</EverywhereHostVersion>
     <EverywhereModId>alice.translator</EverywhereModId>
     <EverywhereModCategory>productivity</EverywhereModCategory>
     <EverywhereModEntryType>Alice.Translator.TranslatorMod</EverywhereModEntryType>
@@ -63,7 +66,7 @@ You can also use the explicit `<Sdk>` element if you need property evaluation be
 
 ```xml
 <Project>
-  <Sdk Name="Everywhere.Modding.Sdk" Version="1.0.0" />
+  <Sdk Name="Everywhere.Modding.Sdk" Version="<sdk-version>" />
   ...
 </Project>
 ```
@@ -79,7 +82,7 @@ Keep `Everywhere.local.props` gitignored and commit an `Everywhere.local.props.e
   <PropertyGroup>
     <!-- Path to an installed Everywhere directory (or .app bundle on macOS) containing mod-host.json -->
     <EverywhereHost>C:\Program Files\Everywhere</EverywhereHost>
-    <EverywhereHostVersion>[1.0.0,)</EverywhereHostVersion>
+    <EverywhereHostVersion>[1.0.0-0,2.0.0-0)</EverywhereHostVersion>
   </PropertyGroup>
 </Project>
 ```
@@ -120,7 +123,7 @@ Mods developed inside the `Sylinko/Everywhere` repository import the workspace S
 
 > **Deduplication & Custom `NuGet.Config` (`sylinko-nuget-feed`)**:
 > - By default, mods and mod tests do **not** need manual `<PackageReference>` items for `Avalonia`, `CommunityToolkit.Mvvm`, `MessagePack`, `MonoMod.RuntimeDetour`, `Everywhere.Core`, or custom NuGet feeds—everything comes from `$(EverywhereHost)` and `Everywhere.Modding.Sdk` (`Everywhere.Modding.Testing` also bundles host-aligned `Avalonia.Headless` and `Avalonia.HarfBuzz` internally). In particular, do **not** manually bundle, copy, or ILRepack `MonoMod.RuntimeDetour` into a mod `.zip`: it must resolve from the host's non-collectible `Default` `AssemblyLoadContext`.
-> - If a mod or mod test project **does** explicitly add `<PackageReference>` to Sylinko-customized host packages (such as Sylinko's `Avalonia` `12.2.0.1`, `MessagePack` `999.*`, `Porta.Pty`, `EverythingNetCore`, or `OfficeCLI`), configure **`https://nuget.sylinko.com/v3/index.json`** alongside `https://api.nuget.org/v3/index.json` with `<packageSourceMapping>` in `NuGet.Config` and keep versions aligned with the target Everywhere host. `Sdk.targets` automatically disables duplicate bundled analyzers/tasks when explicit packages are present, and `ModPackager` still excludes host-owned assemblies from `.zip` outputs.
+> - If a mod or mod test project **does** explicitly add `<PackageReference>` to Sylinko-customized host packages (such as Sylinko's custom `Avalonia` / `MessagePack` forks, `Porta.Pty`, `EverythingNetCore`, or `OfficeCLI`), configure **`https://nuget.sylinko.com/v3/index.json`** alongside `https://api.nuget.org/v3/index.json` with `<packageSourceMapping>` in `NuGet.Config` and inspect the target Everywhere host directory (`*.deps.json` / assembly versions) to keep package versions aligned with the host. `Sdk.targets` automatically disables duplicate bundled analyzers/tasks when explicit packages are present, and `ModPackager` still excludes host-owned assemblies from `.zip` outputs.
 
 ---
 
@@ -206,7 +209,7 @@ The SDK first runs **`EverywhereStage`** (`mod-stage`) to materialize unpacked f
 
 ### Validating & Publishing an Index via `Everywhere.Modding.Sdk` CLI
 
-The packaged SDK ships a command-line tool (`tools/net11.0/Everywhere.Modding.Sdk.dll`):
+The packaged SDK ships a command-line tool (`tools/<tfm>/Everywhere.Modding.Sdk.dll`; run without arguments to view the exact synopsis, including `merge` for multi-platform archives):
 
 ```bash
 # 1. Validate an unpacked mod directory's mod.json
@@ -251,5 +254,8 @@ dotnet <sdk-tools-dir>/Everywhere.Modding.Sdk.dll build-index ./repo-spec.json .
 
 - `layout`: `"directory"` copies archives, icons (`icons/<modId><ext>`), and cold version shards (`versions/<modId>.json`) into the output directory; `"release"` targets external release artifact URLs (`releaseTag` / `artifactUrl`), extracts flattened icons (`../<latestTag>/icon<ext>`), READMEs, licenses, and third-party notices under `release-assets/<tag>/` (`../<tag>/<asset>`), emits hash-anchored cold shards under `release-assets/<modId>/versions.<sha8>.json` (`../<modId>/versions.<sha8>.json`), and rejects duplicate release tags globally.
 - `inlineVersionLimit`: Defaults to `1` for `format: 2` (retaining channel-assigned versions plus the newest `1` version inline in `index.json`, and sharding older versions into `versionsUrl` anchored by `versionsSha256` and `totalVersionCount`).
-- When signed with `private-key-pem`, `ModIndexBuilder` writes an ECDSA P-256 signature (`everywhere-mod-index-v2\n` canonical `JsonNode` payload for `format: 2`) verified by Everywhere's `ModArtifactVerifier` when users add your repository URL + public key in **Mods → Sources**.
-- **GitHub discovery topics**: Add the **`everywhere-mod`** GitHub repository topic on individual mod repositories and **`everywhere-mod-registry`** on self-hosted index repositories so community sources are easy to discover. See [`docs/Modding/RepositoryIndexV2.md`](../../docs/Modding/RepositoryIndexV2.md) for the full `format: 2` schema, `revocations.json`, `provenance`, and `abuseReportUrl` specification.
+- When signed with `private-key-pem`, `ModIndexBuilder` writes an ECDSA P-256 signature (`everywhere-mod-index-v2\n` canonical `JsonNode` payload; legacy `format: 1` generation is no longer supported in current SDK builds) verified by Everywhere's `ModArtifactVerifier` when users subscribe in **Mods → Sources** (with TOFU key pinning on first add).
+- **Distribution channels, deep links & README badges**:
+  - Publish independently via a self-hosted HTTPS `format: 2` index, submit a `mods/<mod-id>/mod.json` PR (with optional SLSA Build Provenance and Scoop-style trusted autoupdate) to [`Sylinko/everywhere-mod-registry`](https://github.com/Sylinko/everywhere-mod-registry), or submit source code under `community-mods/<mod-id>/` in [`Sylinko/everywhere-mods`](https://github.com/Sylinko/everywhere-mods).
+  - Everywhere handles `sylinko-everywhere://mods/{add-source,install/<mod-id>,open/<mod-id>}` deep links (always prompting explicit user confirmation). For GitHub READMEs, use the official HTTPS launch pages and adaptive light/dark `<picture>` SVG badges (`/badges/mod.svg` & `/badges/source.svg`) generated at **[everywhere.sylinko.com/mods/badges](https://everywhere.sylinko.com/mods/badges)**.
+  - **GitHub discovery topics**: Add **`everywhere-mod`** on individual mod repositories and **`everywhere-mod-registry`** on self-hosted index repositories. See [`docs/Modding/RepositoryIndexV2.md`](https://github.com/Sylinko/Everywhere/blob/main/docs/Modding/RepositoryIndexV2.md) for the full `format: 2` schema, `revocations.json`, `provenance`, and `abuseReportUrl` specification.
