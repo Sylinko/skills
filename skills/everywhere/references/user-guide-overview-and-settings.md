@@ -70,7 +70,6 @@ Everywhere monitors native text selection gestures across applications (via the 
 ## 5. Chat Window Behavior & Display Settings
 
 ### Chat Window Settings (`ChatWindowSettings`)
-- **Window Pin Mode** (`WindowPinMode`): Controls how the floating chat window pins on screen or auto-hides when losing focus.
 - **Temporary Chat Mode** (`TemporaryChatMode`): Controls whether new chats start as temporary by default or remember the last state.
 - **Automatically Generate Title** (`AutomaticallyGenerateTitle`, default `true`): Uses the `TitleGeneration` System Assistant to name the chat after the first turn.
 - **Always Start New Chat** (`AlwaysStartNewChat`, default `false`): Starts a fresh conversation every time the chat window is summoned.

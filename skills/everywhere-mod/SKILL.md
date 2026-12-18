@@ -2,7 +2,7 @@
 name: everywhere-mod
 description: >-
   Official developer guide, SDK reference, collectible hot-unload rules, extension recipes, and modding policy for building Everywhere mods (.NET 11 & Avalonia UI).
-  Use when scaffolding, developing, packaging, testing, signing, publishing, or reviewing mods for Everywhere using Everywhere.Modding.Sdk, IMod/IModContext, ModChatPlugin, OpenSettingsAsync/IModSettingsRegistry, Avalonia UI/navigation, cross-mod dependencies, repository indexes, or checking Everywhere's Modding Policy and Acceptable Use Guidelines.
+  Use when scaffolding, developing, packaging, testing, signing, publishing, or reviewing mods for Everywhere using Everywhere.Modding.Sdk, IMod/IModContext, everywhere.api (IChatUIRegistry, IChatRightSidebar, ChatWindow UI extensions), ModChatPlugin, OpenSettingsAsync/IModSettingsRegistry, Avalonia UI/navigation, cross-mod dependencies, repository indexes, or checking Everywhere's Modding Policy and Acceptable Use Guidelines.
 license: Apache-2.0
 metadata:
   author: Sylinko
@@ -37,7 +37,7 @@ Keep context usage minimal by reading only the reference documents relevant to y
 2. **[Lifecycle, ModResource & Collectible Hot-Unload Rules](references/lifecycle-and-hot-unload.md)**
    - **Mandatory before writing `IMod`, event handlers, background tasks, caches, or UI code.** Covers `IMod`, `IModContext`, `ModResource`, `[RequiresMod]`, hot unload (`ModStopReason.Unload`) vs. exit (`ModStopReason.Exit`), `ModEngine`'s Avalonia `ContextIdle` sweep & GC retry loop, pragmatic hot-unload expectations (preferring hot unload where practical, without over-investing on host/Avalonia retention), leak-prevention checklist, and automated testing with `Everywhere.Modding.Testing.NUnit` (`[EverywhereModTest]` / `ModTestHost.RunAsync`).
 3. **[Host Extension Points & End-to-End Recipes](references/extension-points-and-recipes.md)**
-   - **Read when implementing real mod features.** End-to-end patterns grounded in Everywhere's reference mods: AI tools (`ModChatPlugin` & `IChatPluginManager`), persistent migrated settings (`context.OpenSettingsAsync` + `IModSettingsRegistry`), navigation pages & `.resx` localization (`MainViewModel.RegisterNavigationItem`, `LocaleManager`), consuming or designing extensible cross-mod APIs (`<EverywhereModDependency>`, reading target mod READMEs, and returning `IDisposable` handles), and advanced non-public host integration (reflection, `[UnsafeAccessor]`, `IgnoresAccessChecksTo`, and reversible `MonoMod.RuntimeDetour`) when public APIs do not suffice.
+   - **Read when implementing real mod features.** End-to-end patterns grounded in Everywhere's reference mods: AI tools (`ModChatPlugin` & `IChatPluginManager`), persistent migrated settings (`context.OpenSettingsAsync` + `IModSettingsRegistry`), navigation pages & `.resx` localization (`MainViewModel.RegisterNavigationItem`, `LocaleManager`), extending `ChatWindow` via the official `everywhere.api` mod (`IChatUIRegistry` 4-level reversible slots, `IChatRightSidebar`, `IChatWindowController`, `IChatSurfaceProjector`), consuming or designing extensible cross-mod APIs (`<EverywhereModDependency Include="..." />`, bundled `.xml` doc inspection, and `IDisposable` handles), and advanced non-public host integration (reflection, `[UnsafeAccessor]`, `IgnoresAccessChecksTo`, and reversible `MonoMod.RuntimeDetour`) when official APIs do not suffice.
 4. **[Mod Ecosystem & Acceptable Use Policy](references/mod-policy-and-guidelines.md)**
    - **Mandatory before publishing, reviewing, or declaring mod metadata.** Defines multi-licensing (`AGPL-3.0-only` host + Mod Interface Additional Permission, `Apache-2.0` SDK/Skills), brand and artwork boundaries (`TRADEMARK.md`), reserved `everywhere` / `*sylinko*` identifiers, security and content compliance requirements, and platform integrity boundaries (prohibiting modification, concealment, or circumvention of Account, Cloud Sync, Official Model Gateway, Mod Verification, or official repository/website/sponsorship links).
 
@@ -89,7 +89,8 @@ dotnet build -c Release -t:EverywherePack
 | **Mod Settings UI** | `IModSettingsRegistry.Register(context, () => settings.SettingsItems)` | Dispose in `IMod.DisposeAsync()` before saving final settings |
 | **Sidebar Navigation Page** | `MainViewModel.RegisterNavigationItem(IMainViewNavigationTopLevelItem)` on `Dispatcher.UIThread` | Pass returned `IAsyncDisposable` to `context.Register(...)` |
 | **Localization (`.resx`)** | `LocaleManager.RegisterProvider(assembly, () => new ResourceManagerLocaleResourceProvider(...))` | Pass returned `IDisposable` to `context.Register(...)` |
-| **Cross-Mod Extensions** | Declare `<EverywhereModDependency>`, check the target mod's `README.md` for its public API | Pass returned `IDisposable` / `IAsyncDisposable` tokens to `context.Register(...)` |
+| **ChatWindow UI & Sidebars** | Declare `<EverywhereModDependency Include="everywhere.api" />`, call `EverywhereApi.TryGetChat(...)` (`IChatUIRegistry`, `IChatRightSidebar`, `IChatWindowController`, `IChatSurfaceProjector`) inside `await Dispatcher.UIThread.InvokeAsync(...)` | Pass returned `IDisposable` handles (and event unsubscribe handles) to `context.Register(...)` |
+| **Cross-Mod Extensions** | Declare `<EverywhereModDependency Include="..." />` (automatic compile/test resolution + bundled `.xml` docs), check the target mod's `README.md` for its public API | Pass returned `IDisposable` / `IAsyncDisposable` tokens to `context.Register(...)` |
 
 ### Mandatory Engineering and Policy Requirements
 

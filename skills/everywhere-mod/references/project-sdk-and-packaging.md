@@ -114,7 +114,7 @@ Mods developed inside the `Sylinko/Everywhere` repository import the workspace S
 
 ### 1.3 Bundled Build Tasks, Source Generators & Manual Host Package References
 
-`Everywhere.Modding.Sdk` bundles both the host-aligned Avalonia XAML build tasks (`Avalonia.Build.Tasks.dll`) and Roslyn analyzers/source generators out of the box—no workspace repository checkout is required:
+`Everywhere.Modding.Sdk` bundles both the host-aligned Avalonia XAML build tasks (`Avalonia.Build.Tasks.dll`, plus `AvaloniaVersion.props`, `AvaloniaItemSchema.xaml`, and `AvaloniaRules.Project.xml` so Visual Studio/Rider recognize Avalonia XAML capabilities automatically) and Roslyn analyzers/source generators out of the box—no workspace repository checkout is required:
 
 - **`Avalonia.Generators` & `Avalonia.Analyzers.CSharp`**: XAML name/property generators and Avalonia compile-time diagnostics.
 - **`CommunityToolkit.Mvvm.SourceGenerators`**: `[ObservableProperty]`, `[RelayCommand]`, `[ObservableRecipient]`, etc. (Roslyn 5.0 / .NET 11).
@@ -166,6 +166,7 @@ During build (`EverywhereImportHost`), the SDK runs `Everywhere.Modding.Sdk impo
 | `EverywhereModLicense` | SPDX license expression (e.g. `Apache-2.0`, `MIT`, `AGPL-3.0-only`) or `LicenseRef-...`. Required if `EverywhereModLicenseFile` or acceptance is set. |
 | `EverywhereModLicenseFile` | Package-relative path to license text bundled in the package (e.g. `LICENSE`). Must be included via `<Content>` / `<None Pack="true">`. |
 | `EverywhereModRequireLicenseAcceptance` | `true` / `false`. Prompts user confirmation in the UI before installation when `true`. |
+| `EverywhereModIncludeXmlDocumentation` | `false` by default. Set to `true` on library/API mods (such as `everywhere.api` and `everywhere.themes`) to package `<AssemblyName>.xml` alongside exported managed DLLs in `.zip` outputs for downstream IDE and AI agent IntelliSense. |
 
 ### MSBuild Items
 
@@ -182,14 +183,25 @@ During build (`EverywhereImportHost`), the SDK runs `Everywhere.Modding.Sdk impo
 
 2. **Mod Dependencies (`<EverywhereModDependency>`)**:
    ```xml
-   <EverywhereModDependency Identity="everywhere.themes"
-                            Version="[1.0.0,)"
-                            Optional="false"
-                            Assemblies="Everywhere.Mods.Themes" />
+   <ItemGroup>
+     <!-- 1. Host built-in mod (resolved from $(EverywhereHost) embedded Everywhere.BuiltInMods via PEReader, or source Build.BuiltInMods.props) -->
+     <EverywhereModDependency Include="everywhere.api" />
+
+     <!-- 2. Explicit sibling source project -->
+     <EverywhereModDependency Include="alice.lib"
+                              Project="../Alice.Lib/Alice.Lib.csproj" />
+
+     <!-- 3. Explicit .zip package or unpacked stage directory (configurable per machine via Everywhere.local.props or -p:) -->
+     <EverywhereModDependency Include="vendor.provider-mod"
+                              Version="[1.0.0,2.0.0-0)"
+                              Package="$(VendorProviderPackage)" />
+   </ItemGroup>
    ```
-   - `Assemblies`: Semicolon- or comma-separated managed assembly names exported by the dependency mod that your mod imports.
-   - `ModPackager` automatically **excludes** declared dependency assemblies and their sidecar `.deps.json` / `.pdb` / satellite assemblies from your `.zip`, because the host loads them once in dependency order and resolves them across `AssemblyLoadContext` boundaries.
-   - **Important**: Add a reference path or compile-time reference to the dependency mod's assembly during build if you call its C# types directly, while ensuring it is NOT shipped inside your own `.zip`.
+   - Supports **three deterministic resolution modes** during `EverywhereResolveModDependencies` (`resolve-deps`): explicit `Project`, explicit `Package` (`.zip` or unpacked directory), or `$(EverywhereHost)` built-in mods.
+   - Automatically injects `<Reference Private="false" />` items plus extracted `.xml` doc files under `obj/.../everywhere-mod-deps/`—no separate NuGet package or manual DLL `<Reference>` is required.
+   - When `Version` or `Assemblies` are omitted, the SDK infers `[<resolved>,<nextMajor>.0.0-0)` and exported assembly simple names from the resolved package; when `Version` is specified, the build validates the resolved dependency against that SemVer range (`IncompatibleModDependency`).
+   - `ModPackager` automatically **excludes** declared dependency assemblies and their sidecar `.deps.json` / `.pdb` / satellite assemblies from your `.zip`, while `ModTest.targets` propagates dependency stage paths to `ModTestHost` in dependency-first order during `dotnet test`.
+   - Use standard MSBuild `Include="<mod-id>"` (`%(Identity)`). For optional dependencies (`Optional="true"`), still guard runtime access with `context.Mods.IsAvailable(...)` and isolate references behind a separate helper or `[MethodImpl(MethodImplOptions.NoInlining)]`.
 
 3. **Extra Package Files & Native Binaries**:
    - `<Content>` items (with `Pack` != `false`) and `<None Pack="true">` are packed relative to `PackagePath` (or project-relative path).
@@ -209,7 +221,7 @@ The SDK first runs **`EverywhereStage`** (`mod-stage`) to materialize unpacked f
 
 ### Validating & Publishing an Index via `Everywhere.Modding.Sdk` CLI
 
-The packaged SDK ships a command-line tool (`tools/<tfm>/Everywhere.Modding.Sdk.dll`; run without arguments to view the exact synopsis, including `merge` for multi-platform archives):
+The packaged SDK ships a command-line tool (`tools/<tfm>/Everywhere.Modding.Sdk.dll`; run without arguments to view the exact synopsis, including `resolve-deps` for dependency staging and `merge` for multi-platform archives):
 
 ```bash
 # 1. Validate an unpacked mod directory's mod.json

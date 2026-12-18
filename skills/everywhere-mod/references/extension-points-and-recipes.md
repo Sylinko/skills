@@ -188,23 +188,92 @@ _registration = context.Services.GetRequiredService<IWebSearchEngineRegistry>().
 
 ---
 
-## 5. Consuming Dependencies & Designing Extensible Mod APIs
+## 5. Extending `ChatWindow` via Official `everywhere.api`
 
-Built-in and community mods can expose public C# APIs or drop-in data folders for other mods to build upon. Because Everywhere loads each mod from its own catalog and package, **the authoritative specification for any specific mod's API lives in that mod's own `README.md`** (visible in Everywhere's Mod Details page or packed inside its `.zip` archive), not in this general SDK guide.
+Whenever your mod adds actions, overlays, banners, tabs, or behaviors to `ChatWindow`, **use the official `everywhere.api` mod first** instead of walking visual trees, hooking private code-behind, or patching with `MonoMod.RuntimeDetour`:
+
+1. **Declare one line in `.csproj`** (automatically resolves `Everywhere.Mods.Api.dll` + `Everywhere.Mods.Api.xml` from `$(EverywhereHost)`):
+
+```xml
+<ItemGroup>
+  <EverywhereModDependency Include="everywhere.api" />
+</ItemGroup>
+```
+
+2. **Await `Dispatcher.UIThread.InvokeAsync(...)` inside `InitializeAsync`** so every returned handle (including any subscribed event unsubscriptions) is registered deterministically with `context.Register(...)` before startup completes:
+
+```csharp
+using Avalonia.Threading;
+using Everywhere.I18N;
+using Everywhere.Modding.Abstractions;
+using Everywhere.Mods.Api;
+using Tabler.Avalonia;
+
+await Dispatcher.UIThread.InvokeAsync(() =>
+{
+    if (!EverywhereApi.TryGetChat(out var chat))
+    {
+        return;
+    }
+
+    // 1. Add a Chrome-style TitleBar extension button (user-pinnable & width-overflow aware)
+    context.Register(chat.UI.Contribute(
+        ChatSlotIds.TitleBarExtensions,
+        new ChatActionContribution
+        {
+            Id = "alice.my-mod.quick-action",
+            TitleKey = new DirectLocaleKey("Quick Action"),
+            IconKind = TablerIconKind.Sparkles,
+            Command = myCommand
+        }));
+
+    // 2. Open a custom workspace tab in the full-height symmetrical right sidebar
+    context.Register(chat.RightSidebar.OpenTab(
+        new ChatRightSidebarTabDescriptor
+        {
+            Id = "alice.my-mod.inspector",
+            TitleKey = new DirectLocaleKey("Inspector"),
+            IconKind = TablerIconKind.LayoutSidebarRight,
+            ContentFactory = _ => ChatSurfaceViewLease.Create(new MyInspectorView())
+        },
+        shouldActivate: false));
+}, DispatcherPriority.Normal, cancellationToken);
+```
+
+3. **Core Surfaces & Capabilities (`Everywhere.Mods.Api`)**:
+   - **Four-Level Reversible Slots (`IChatUIRegistry`, `ChatSlotIds`)**:
+     1. `Contribute` (`Before`/`After`/`AtOrder`) across `titlebar.extensions`, `titlebar.actions`, `left-sidebar.header`, `left-sidebar.footer`, `right-sidebar.actions`, `right-sidebar.footer`, `composer.above`, `composer.leading`, `composer.trailing`, `stage.overlay`, and `transcript.message.footer`.
+     2. `ContributeMenuItem` / `ContributeFlyoutSection` for `composer.attachments.menu` and `composer.context-usage.flyout`.
+     3. `OverrideSlot` for priority-stacked non-destructive replacement of built-in or mod slots.
+     4. `DecorateSlot` (plus `TryGetSlotControl` / `TryGetZoneHost`) for live realized-control inspection and symmetric cleanup.
+   - **Full-Height Dual Sidebars**: `RegisterLeftSidebarPanel` (`left-sidebar.content`) and `IChatRightSidebar` (`OpenTab`, `ActivateTab`, `CloseTab`, `RegisterTabTemplate`, closable/keep-alive tabs, inline/overlay adaptive transitions).
+   - **Window & Multi-Surface Control**: `IChatWindowController` (`Morphology`, `MorphologyChanged`, `MinimizeToTaskbar`, `SetLeftSidebarOpened`, `SetRightSidebarOpened`) and `IChatSurfaceProjector` (`MountZone` onto external floating/capsule shells).
+   - **Ground-Truth Self-Inspection**: After building once, read the extracted `Everywhere.Mods.Api.xml` and `README.md` under `obj/.../everywhere-mod-deps/` for exact XML docs, slot constants, and options, and remember to register unsubscribe disposables in `context.Register(...)` if you subscribe to `IChatRightSidebar.TabClosed`, `ActiveTabChanged`, `IsOpenedChanged`, or `IChatWindowController.MorphologyChanged`.
+
+---
+
+## 6. Consuming Dependencies & Designing Extensible Mod APIs
+
+Built-in and community mods can expose public C# APIs or drop-in data folders for other mods to build upon. Because Everywhere loads each mod from its own catalog and package, **the authoritative specification for any specific mod's API lives in that mod's own `README.md` and packaged `.xml` doc comments**, not in this general SDK guide.
 
 ### Consuming Another Mod's API
 
-1. **Inspect the Target Mod's `README.md` & `mod.json`**: Check its exact `Id`, compatible version range, exported assembly names, public types, and any non-code extension directories (such as custom JSON folders under its `DataDirectory`).
+1. **Inspect the Target Mod's `README.md` & `mod.json`**: Check its exact `Id`, compatible version range, public types, and any non-code extension directories (such as custom JSON folders under its `DataDirectory`).
 2. **Declare the Dependency in `.csproj`**:
    ```xml
-   <EverywhereModDependency Identity="vendor.provider-mod"
-                            Version="[1.0.0,)"
-                            Optional="false"
-                            Assemblies="Vendor.ProviderMod" />
+   <ItemGroup>
+     <!-- Built-in mod from $(EverywhereHost) -->
+     <EverywhereModDependency Include="everywhere.themes" />
+
+     <!-- Or explicit sibling Project / Package path for third-party dependencies -->
+     <EverywhereModDependency Include="vendor.provider-mod"
+                              Version="[1.0.0,2.0.0-0)"
+                              Package="$(VendorProviderPackage)" />
+   </ItemGroup>
    ```
-   - `ModPackager` excludes `Vendor.ProviderMod` from your `.zip`; at runtime `ModEngine` loads `vendor.provider-mod` before your mod and resolves its exported assemblies across `AssemblyLoadContext` boundaries.
+   - `Everywhere.Modding.Sdk` automatically supplies the compile-time `<Reference Private="false" />` + `.xml` docs during build, stages dependencies for `dotnet test`, and excludes dependency binaries from your `.zip`. At runtime `ModEngine` loads dependencies before your mod and resolves their exported assemblies across `AssemblyLoadContext` boundaries.
 3. **Register & Clean Up Handles**:
-   - Pass any returned `IDisposable` or `IAsyncDisposable` handle directly to `context.Register(...)` so disabling or unloading your mod automatically revokes your contribution without pinning your `AssemblyLoadContext`.
+   - Pass any returned `IDisposable` or `IAsyncDisposable` handle (and any API event unsubscription handle) directly to `context.Register(...)` so disabling or unloading your mod automatically revokes your contribution without pinning your `AssemblyLoadContext`.
 4. **Isolate Optional Dependencies (`Optional="true"`)**:
    - Always check `context.Mods.IsAvailable("vendor.provider-mod")` before calling into it.
    - Keep code referencing optional dependency types inside a separate class or `[MethodImpl(MethodImplOptions.NoInlining)]` helper (annotated with `[RequiresMod("vendor.provider-mod")]` for documentation clarity) so the JIT does not attempt to load missing assemblies when the dependency is absent.
@@ -212,19 +281,20 @@ Built-in and community mods can expose public C# APIs or drop-in data folders fo
 ### Designing Your Own Extensible Mod API
 
 When publishing a library or platform mod intended for downstream mods to extend:
+- Enable `<EverywhereModIncludeXmlDocumentation>true</EverywhereModIncludeXmlDocumentation>` in your `.csproj` so your packaged `.zip` ships compiler `.xml` docs for downstream IDE/agent consumption.
 - Keep registration methods static or host-service-backed, validate arguments eagerly, and **return an opaque `IDisposable` or `IAsyncDisposable` token** rather than asking consumers to call `Unregister(instance)`.
 - Store only lightweight metadata or weak/removable entries so disposing the returned token removes every reference to the consumer mod's types, delegates, and `AssemblyLoadContext`.
-- Notify subscribers via clean events (`Changed`) and document your mod ID, exported `Assemblies`, required `<EverywhereModDependency>` snippet, and minimal registration example in your mod's `README.md`.
+- Notify subscribers via clean events (`Changed`) and document your mod ID, required `<EverywhereModDependency Include="..." />` snippet, and minimal registration example in your mod's `README.md`.
 
 ---
 
-## 6. Advanced / Non-Public Host Integration
+## 7. Advanced / Non-Public Host Integration
 
 When documented public APIs cannot yet express a needed behavior, choose the **least invasive** integration mechanism and keep every runtime side effect strictly reversible:
 
 ### Escalation Order
 
-1. **Public host APIs, DI services, and cross-mod dependencies**: Always prefer `context.Services`, official registries, or another mod's public API first.
+1. **Public host APIs, `everywhere.api`, DI services, and cross-mod dependencies**: Always prefer `everywhere.api` (`ChatSlotIds`, `DecorateSlot`, `TryGetSlotControl`, `TryGetZoneHost`, `IChatRightSidebar`, `IChatWindowController`), `context.Services`, official registries, or another mod's public API first.
 2. **Avalonia logical/visual tree, `Styles`, and `ResourceDictionary` overrides**: For UI adjustments, prefer attaching styles, attached behaviors, or tree queries cleanly over patching UI methods.
 3. **Targeted non-public member access**:
    - Standard .NET reflection (`BindingFlags.NonPublic`) for infrequent setup lookups (avoid polluting shared caches such as `JsonSerializerOptions.Default`).
