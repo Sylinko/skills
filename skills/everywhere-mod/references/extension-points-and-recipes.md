@@ -135,7 +135,7 @@ await Dispatcher.UIThread.InvokeAsync(() =>
 ```
 
 - `MyModPage` implements `IMainViewNavigationTopLevelItem`.
-- Always use `{DynamicResource ...}` for colors and brushes in `.axaml` or C# code (e.g., `WindowBackgroundColor`, `CardBackgroundColor`, `ForegroundColor`, `MutedColor`, `BorderColor`, `PrimaryColor`) so your UI automatically follows light/dark switching and any installed appearance/theme mod.
+- **Styling & ShadUI**: Read **[UI Design & ShadUI Styling Guide](ui-and-shadui-styling.md)** before writing any AXAML or C# UI. It lists verified ShadUI color tokens, `TextBlock`/`Button`/`Badge`/`Card`/`Expander` style classes, `TablerIcon` sizing, `ChatWindow` density rules, and dynamic resource binding patterns in C#. Never use `FluentTheme` keys (`SystemControl*`) or instantiate `new ShadTheme()`.
 - Note: Complex compiled `.axaml` requires building via `dotnet` (`Everywhere.Modding.Sdk`). Pure C# Avalonia controls work both in MSBuild projects and lightweight Roslyn environments.
 
 ### Registering `.resx` Localization
@@ -252,7 +252,154 @@ await Dispatcher.UIThread.InvokeAsync(() =>
 
 ---
 
-## 6. Consuming Dependencies & Designing Extensible Mod APIs
+## 6. Custom Durable Chat Attachments (`ModAttachment` & `IModAttachmentRegistry`)
+
+Use **`ModAttachment`** whenever a mod needs to attach structured context (such as a slash-command skill reference, MCP selection, or custom metadata chip) to user messages, drafts, pending queues, or tool results.
+
+`ModAttachment` is a **host-owned** `[MessagePackUnion(4, typeof(ModAttachment))]` type. Because the host owns the serialized envelope, persisted chat histories, drafts, and queued messages continue to load and degrade gracefully even if the contributing mod is disabled, uninstalled, or missing on another device.
+
+### Key Contracts
+
+- **`IModAttachmentRegistry`** (host DI singleton):
+  - `Register(IModContext context, IModAttachmentHandler handler)` → returns `IAsyncDisposable` (pass to `context.Register(...)`).
+  - `GetTypeId(IModContext context, string localTypeId)` → formats `{modId}:{localTypeId}` (`localTypeId` must be non-empty, with no whitespace or `:`).
+  - `TryGetHandler(string? typeId, out IModAttachmentHandler? handler)` and `Changed` event (`ModAttachmentRegistryChangedEventArgs`).
+- **`ModAttachmentHandler<TPayload>`** (preferred typed base class) / **`IModAttachmentHandler`**:
+  - `LocalTypeId`: mod-local identifier (e.g., `"skill"` → `"alice.slash:skill"`).
+  - `CurrentPayloadVersion`: schema version stamped on new attachments (defaults to `1`).
+  - `SerializerOptions`: **override to return your mod's `[JsonSerializable]` `JsonSerializerContext.Default.Options`** so `System.Text.Json` never caches mod types on global options.
+  - `Create(IModContext, IDynamicLocaleKey headerKey, TablerIconKind icon, TPayload payload, string? fallbackPrompt = null, string? deduplicationKey = null, bool isEphemeralInDraft = false)`: builds a scoped `ModAttachment`.
+  - `PrepareAsync(ModAttachment, TPayload, ModAttachmentPrepareContext, CancellationToken)`: runs before sending the user message to the model. Queue durable updates atomically via `UpdatePayload(context, newPayload)` and `context.SetFallbackPrompt(...)`.
+  - `BuildModelContent(ModAttachment, TPayload, IList<MEAI.AIContent>)`: projects model-facing content for both user attachments and tool-returned `ModAttachment`s. If no handler is registered or the handler throws, the host automatically emits `FallbackPrompt` wrapped in `<Attachment type="...">`.
+  - `GetSummaryText(ModAttachment, TPayload)`: concise text used for automatic title generation, tool approval facts, and tool result text (returning `null` falls back to `HeaderKey`).
+  - `CreateContent(ModAttachment, TPayload, ModAttachmentViewContext)`: optional Avalonia `Control` placed inside the host-owned chip frame (`ModAttachmentContentHost`). Returning `null` renders the host icon and header. Implement `IDisposable` on any custom control that holds subscriptions or bitmaps—the host detaches, disposes, and restores the fallback chip on hot unload, and remounts it on hot reload.
+
+### Mandatory Constraints
+
+- **Compact UTF-8 JSON payloads only**: Store structured metadata and references in `TPayload`. Save large files, images, or binary blobs via `IBlobStorage` or `context.DataDirectory` and store only their key/path in the payload.
+- **Host-owned `HeaderKey`**: `ModAttachment` rejects collectible mod-defined `IDynamicLocaleKey` implementations in its constructor. Always pass a host-owned key (`DirectLocaleKey`, `DynamicLocaleKey`, `FormattedDynamicLocaleKey`, `AggregateDynamicLocaleKey`, or `JsonDynamicLocaleKey`).
+- **Adding attachments**:
+  - From UI or slash-command handlers: call `ChatWindowViewModel.TryAddAttachment(attachment)` (enforces `MaxChatAttachmentCount` and scoped `(TypeId, DeduplicationKey)` deduplication; `isEphemeralInDraft: true` drops unsent chips when restoring drafts/queues across restarts).
+  - From AI tools: return a `ModAttachment` directly from a `ModChatPlugin` method.
+
+### End-to-End Recipe
+
+```csharp
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Everywhere.Chat;
+using Everywhere.I18N;
+using Everywhere.Modding.Abstractions;
+using Tabler.Avalonia;
+using MEAI = Microsoft.Extensions.AI;
+
+public sealed record SkillChipPayload(string SkillId, string? ResolvedBody = null);
+
+[JsonSerializable(typeof(SkillChipPayload))]
+internal sealed partial class SkillChipJsonContext : JsonSerializerContext;
+
+public sealed class SkillAttachmentHandler : ModAttachmentHandler<SkillChipPayload>
+{
+    public override string LocalTypeId => "skill";
+
+    protected override JsonSerializerOptions SerializerOptions => SkillChipJsonContext.Default.Options;
+
+    protected override ValueTask PrepareAsync(
+        ModAttachment attachment,
+        SkillChipPayload payload,
+        ModAttachmentPrepareContext context,
+        CancellationToken cancellationToken)
+    {
+        var body = LoadSkillBody(payload.SkillId);
+        UpdatePayload(context, payload with { ResolvedBody = body });
+        context.SetFallbackPrompt(body);
+        return ValueTask.CompletedTask;
+    }
+
+    protected override void BuildModelContent(
+        ModAttachment attachment,
+        SkillChipPayload payload,
+        IList<MEAI.AIContent> contents)
+    {
+        contents.Add(new MEAI.TextContent($"<skill id=\"{payload.SkillId}\">\n{payload.ResolvedBody}\n</skill>"));
+    }
+
+    protected override string GetSummaryText(ModAttachment attachment, SkillChipPayload payload) =>
+        $"Skill: {payload.SkillId}";
+
+    private static string LoadSkillBody(string skillId) => $"Instructions for {skillId}";
+}
+
+// Inside IMod.InitializeAsync:
+var attachmentRegistry = context.Services.GetRequiredService<IModAttachmentRegistry>();
+var handler = new SkillAttachmentHandler();
+context.Register(attachmentRegistry.Register(context, handler));
+
+// Later, when inserting into the active chat composer:
+var attachment = handler.Create(
+    context,
+    new DirectLocaleKey("DeepWiki"),
+    TablerIconKind.Sparkles,
+    new SkillChipPayload("deepwiki"),
+    fallbackPrompt: "Use skill deepwiki.",
+    deduplicationKey: "deepwiki");
+chatWindowViewModel.TryAddAttachment(attachment);
+```
+
+---
+
+## 7. Extending the Chat Tool Ruleset Pipeline (`IChatToolRulesetRegistry`)
+
+Use **`IChatToolRulesetRegistry`** to dynamically enable, disable, whitelist, or blacklist plugins or individual tool functions for a chat run (for example, scoping available MCP tools from attached `ModAttachment`s) **without** detouring `ChatPluginManager.CreateScopeAsync` or `ChatService.BuildRunServicesAsync`.
+
+### Evaluation Order & Contracts
+
+- **`ChatToolRulesetOrder`** (later contributors override earlier ones):
+  - `Assistant = -300` — built-in custom assistant tool enablement rules.
+  - `Strategy = -200` — built-in strategy-scoped rules from `UserStrategyChatMessage`.
+  - `Default = 0` — default order for mod contributors.
+  - `ContextRestriction = 1000` — built-in context restrictions (such as nested subagent recursion limits). Keep mod contributors below `ContextRestriction` unless intentionally overriding recursion guards.
+- **`ChatToolRulesetContext`**: `(AssistantConfiguration Configuration, ChatContext ChatContext, ChatMessageNode OwnerNode, CustomAssistant? CustomAssistant)`, plus computed `UserMessage` (`OwnerNode.Turn?.UserNode.Message as UserChatMessage`).
+- **`IChatToolRulesetContributor`**: defines `int Order => ChatToolRulesetOrder.Default;` and `IToolRulesets? GetRulesets(ChatToolRulesetContext context);` (return `null` to abstain).
+- **`IToolRulesets`**: implement `GetPluginRule(IChatPluginKey plugin)` and `GetFunctionRule(IChatPluginKey plugin, ChatFunction function)`. Return `null` for plugins/functions you do not wish to override so earlier rules remain intact.
+- **Fault isolation & hot unload**: `IChatToolRulesetRegistry.Register(...)` returns an `IAsyncDisposable` handle—register it with `context.Register(...)` for immediate removal on unload. Exceptions thrown by a contributor are isolated so remaining contributors continue to evaluate.
+
+### Recipe: Filtering MCP Tools from Attached `ModAttachment`s
+
+```csharp
+using Everywhere.Chat;
+using Everywhere.Chat.Plugins;
+using Everywhere.Modding.Abstractions;
+
+var rulesetRegistry = context.Services.GetRequiredService<IChatToolRulesetRegistry>();
+var mcpTypeId = context.Services.GetRequiredService<IModAttachmentRegistry>().GetTypeId(context, "mcp");
+
+context.Register(rulesetRegistry.Register(
+    context,
+    rulesetContext =>
+    {
+        var selected = rulesetContext.UserMessage?.Attachments
+            .OfType<ModAttachment>()
+            .Where(item => item.TypeId == mcpTypeId && !string.IsNullOrEmpty(item.DeduplicationKey))
+            .Select(item => item.DeduplicationKey!)
+            .ToHashSet(StringComparer.Ordinal);
+
+        return selected is { Count: > 0 } ? new SelectedMcpRulesets(selected) : null;
+    },
+    order: ChatToolRulesetOrder.Default));
+
+sealed class SelectedMcpRulesets(HashSet<string> allowed) : IToolRulesets
+{
+    public bool? GetPluginRule(IChatPluginKey plugin) =>
+        plugin.Key.StartsWith("mcp.", StringComparison.Ordinal) ? allowed.Contains(plugin.Key) : null;
+
+    public bool? GetFunctionRule(IChatPluginKey plugin, ChatFunction function) => null;
+}
+```
+
+---
+
+## 8. Consuming Dependencies & Designing Extensible Mod APIs
 
 Built-in and community mods can expose public C# APIs or drop-in data folders for other mods to build upon. Because Everywhere loads each mod from its own catalog and package, **the authoritative specification for any specific mod's API lives in that mod's own `README.md` and packaged `.xml` doc comments**, not in this general SDK guide.
 
@@ -288,7 +435,7 @@ When publishing a library or platform mod intended for downstream mods to extend
 
 ---
 
-## 7. Advanced / Non-Public Host Integration
+## 9. Advanced / Non-Public Host Integration
 
 When documented public APIs cannot yet express a needed behavior, choose the **least invasive** integration mechanism and keep every runtime side effect strictly reversible:
 
@@ -307,6 +454,18 @@ When documented public APIs cannot yet express a needed behavior, choose the **l
 Verified practice shows that `MonoMod.RuntimeDetour` **can cleanly reverse its side effects and support hot reload** when managed properly:
 
 - **Use the host-provided `MonoMod.RuntimeDetour` (do NOT bundle or ILRepack it)**: `Everywhere.Core` ships `MonoMod.RuntimeDetour` in the host's non-collectible `Default` `AssemblyLoadContext`, and `EverywhereImportHost` imports its compile-time reference automatically. Never bundle, copy, or ILRepack `MonoMod.RuntimeDetour` (or its `MonoMod.*` transitive assemblies) into your mod `.zip`—loading MonoMod inside a collectible mod ALC fails during proxy generation (`Resolving to a collectible assembly is not supported`), can introduce assembly reference cycles, and conflicts with shared host detour coordination.
+- **Clear contextual reflection when creating hooks (`EnterContextualReflection(null)`)**: `ModActivation.InvokeAsync` executes `IMod.InitializeAsync` inside `owner.EnterContextualReflection()` pointing at the mod's collectible `AssemblyLoadContext`. When MonoMod creates a `Hook` or `ILHook` on a host method (especially an `async` method), it emits a `MethodBuilder` dynamic source-clone assembly (`DMDASM.*.MethodBuilder`) into `AssemblyLoadContext.CurrentContextualReflectionContext` and caches it permanently inside static `DetourManager.detourStates`. Without clearing contextual reflection, that dynamic assembly lands inside the mod's collectible ALC and pins it forever (`CollectionUnconfirmed`) even after the `Hook` is disposed. Always wrap hook creation like this instead of hacking private `DetourManager.detourStates` fields via reflection:
+
+```csharp
+using System.Runtime.Loader;
+using MonoMod.RuntimeDetour;
+
+using (AssemblyLoadContext.EnterContextualReflection(null))
+{
+    context.Register(new Hook(targetMethod, detourDelegate));
+}
+```
+
 - Keep references to every created `Hook` / `ILHook` (`IDisposable`) and pass them (or a composite disposable) to `context.Register(...)`—or dispose them deterministically in `DisposeAsync()` when `context.StopReason == ModStopReason.Unload`.
 - Never store strong references to mod instances, delegates, or types inside host-side static dictionaries or uncollected closures; clear any temporary static delegate slots upon disposal.
 
