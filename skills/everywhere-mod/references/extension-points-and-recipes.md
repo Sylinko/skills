@@ -242,9 +242,9 @@ await Dispatcher.UIThread.InvokeAsync(() =>
 
 3. **Core Surfaces & Capabilities (`Everywhere.Mods.Api`)**:
    - **Four-Level Reversible Slots (`IChatUIRegistry`, `ChatSlotIds`)**:
-     1. `Contribute` (`Before`/`After`/`AtOrder`) across `titlebar.extensions`, `titlebar.actions`, `left-sidebar.header`, `left-sidebar.footer`, `right-sidebar.actions`, `right-sidebar.footer`, `composer.above`, `composer.leading`, `composer.trailing`, `stage.overlay`, and `transcript.message.footer`.
+     1. `Contribute` (`Before`/`After`/`AtOrder`) across `titlebar.extensions`, `titlebar.actions`, `left-sidebar.header`, `left-sidebar.footer`, `right-sidebar.actions`, `right-sidebar.footer`, `composer.above`, `composer.leading`, `composer.trailing`, `stage.overlay`, `empty-state.footer`, and `transcript.message.footer`.
      2. `ContributeMenuItem` / `ContributeFlyoutSection` for `composer.attachments.menu` and `composer.context-usage.flyout`.
-     3. `OverrideSlot` for priority-stacked non-destructive replacement of built-in or mod slots.
+     3. `OverrideSlot` for priority-stacked non-destructive replacement of built-in or mod slots (including `builtin.empty-state`, `builtin.empty-state.avatar`, and `builtin.empty-state.strategies`).
      4. `DecorateSlot` (plus `TryGetSlotControl` / `TryGetZoneHost`) for live realized-control inspection and symmetric cleanup.
    - **Full-Height Dual Sidebars**: `RegisterLeftSidebarPanel` (`left-sidebar.content`) and `IChatRightSidebar` (`OpenTab`, `ActivateTab`, `CloseTab`, `RegisterTabTemplate`, closable/keep-alive tabs, inline/overlay adaptive transitions).
    - **Window & Multi-Surface Control**: `IChatWindowController` (`Morphology`, `MorphologyChanged`, `MinimizeToTaskbar`, `SetLeftSidebarOpened`, `SetRightSidebarOpened`) and `IChatSurfaceProjector` (`MountZone` onto external floating/capsule shells).
@@ -399,7 +399,91 @@ sealed class SelectedMcpRulesets(HashSet<string> allowed) : IToolRulesets
 
 ---
 
-## 8. Consuming Dependencies & Designing Extensible Mod APIs
+## 8. Custom Chat Strategies & Activation Hooks (`IStrategyRegistry`, `IStrategyProvider`, `IStrategyHook`)
+
+Use **`IStrategyRegistry`** (host DI singleton) to register blank-chat starter cards, context-aware prompt strategies, and Avalonia-style activation hooks—all dynamically reversible for clean hot unload.
+
+### Key Contracts
+
+- **`IStrategyRegistry`**:
+  - `RegisterProvider(IStrategyProvider provider)` → returns an idempotent `IDisposable` handle (pass to `context.Register(...)`). If `provider` also implements `IStrategyHook`, it is automatically registered as a hook and unregistered atomically on disposal (reference-deduplicated).
+  - `RegisterHook(IStrategyHook hook)` → registers a standalone interceptor or observer hook returning an idempotent `IDisposable`.
+  - `Changed` event → raised outside the registry lock whenever providers or hooks are registered/removed so `ChatWindowViewModel` refreshes visible strategies live. Subscribers must not assume UI thread affinity.
+- **Conditions for blank-chat & plugin-aware starters**:
+  - Blank chat (0 attachments): `new NotCondition { Inner = new HasAttachmentsCondition { MinCount = 1 } }`.
+  - Plugin capability gate: `new PluginEnabledCondition { PluginKey = "mod.my-plugin" }` (or `"builtin.web"`, `"builtin.file_system"`). Combine via `CompositeCondition.And(...)`.
+- **`IStrategyHook` activation pipeline** (ordered by `Priority` descending; equal priority preserves registration order via stable ordering):
+  - `StrategyHookPriority.Intercept = 1000` (pre-activation interceptors, validators, rewriters)
+  - `StrategyHookPriority.Default = 0` (action-backed strategy handlers)
+  - `StrategyHookPriority.Observe = -1000` (logging/analytics observers)
+  - `OnActivateAsync(Strategy strategy, IStrategyActivationContext context, CancellationToken)`: set `context.IsHandled = true` to stop propagation to normal hooks and suppress the host's default attach-to-draft behavior.
+  - `ShouldInvokeWhenHandled => false`: override to `true` (analogous to Avalonia `handledEventsToo`) for observers that must run even after an earlier hook marks the activation handled.
+  - Exceptions thrown by individual hooks are caught and logged by `StrategyEngine` so one faulty mod cannot break built-in strategies or sibling hooks.
+- **`IStrategyActivationContext`** exposes safe high-level actions: `IsHandled`, `PickVisualElementAsync`, `TakeScreenshotAsync`, `SelectStrategy`, `SetInputText`, `FocusInput`, and `SubmitAsync` (respects `CanSendMessage`).
+
+### Hot-Unload & Identity Rules
+
+- **Keep `Strategy` pure data**: `Strategy` is a `[MessagePackObject]` stored in chat history; never capture mod delegates or mod-defined `IStrategyCondition` / `IDynamicLocaleKey` types inside persisted snapshots. Use host-owned condition and locale-key types (`CompositeCondition`, `NotCondition`, `HasAttachmentsCondition`, `PluginEnabledCondition`, `DynamicLocaleKey`, `DirectLocaleKey`).
+- **Match by `strategy.Id`, never `ReferenceEquals`**: `StrategyRegistry` copies returned records via `s with { Id = $"{p.Namespace}.{s.Id}", ConfigurationId = $"{p.Namespace}.{p.Id}.{s.Id}" }`. Always match hooks by `strategy.Id` (or `ConfigurationId`), tool rulesets, or priority rather than object identity.
+- **Pair with `everywhere.api` empty-state UI slots** when needed: use `ChatSlotIds.EmptyStateFooter` for lightweight badges/actions below the starter cards, `ChatSlotIds.BuiltInEmptyStateAvatar` to customize the hero avatar inside the `MotionPanel`, or `ChatSlotIds.BuiltInEmptyState` / `BuiltInEmptyStateStrategies` for full overrides and decorations.
+
+### End-to-End Recipe
+
+```csharp
+using Everywhere.I18N;
+using Everywhere.StrategyEngine;
+using Everywhere.StrategyEngine.Conditions;
+using Microsoft.Extensions.DependencyInjection;
+using Tabler.Avalonia;
+
+// Register inside IMod.InitializeAsync:
+var strategyRegistry = context.Services.GetRequiredService<IStrategyRegistry>();
+context.Register(strategyRegistry.RegisterProvider(new ClipboardStarterProvider()));
+
+sealed class ClipboardStarterProvider : IStrategyProvider, IStrategyHook
+{
+    private const string LocalId = "ask-clipboard";
+    private const string QualifiedId = "mod.ask-clipboard";
+
+    public string Id => "clipboard-starter";
+    public string Namespace => "mod";
+
+    public IEnumerable<Strategy> GetStrategies() =>
+    [
+        new()
+        {
+            Id = LocalId,
+            NameKey = new DirectLocaleKey("Ask about clipboard"),
+            DescriptionKey = new DirectLocaleKey("Start a chat from whatever you copied last"),
+            Icon = TablerIconKind.ClipboardText,
+            Priority = 15,
+            Condition = CompositeCondition.And(
+                new NotCondition { Inner = new HasAttachmentsCondition { MinCount = 1 } },
+                new PluginEnabledCondition { PluginKey = "mod.my-plugin" })
+        }
+    ];
+
+    public ValueTask OnActivateAsync(
+        Strategy strategy,
+        IStrategyActivationContext context,
+        CancellationToken cancellationToken = default)
+    {
+        if (!string.Equals(strategy.Id, QualifiedId, StringComparison.Ordinal))
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        context.IsHandled = true;
+        context.SetInputText("Summarize what I just copied.");
+        context.FocusInput();
+        return ValueTask.CompletedTask;
+    }
+}
+```
+
+---
+
+## 9. Consuming Dependencies & Designing Extensible Mod APIs
 
 Built-in and community mods can expose public C# APIs or drop-in data folders for other mods to build upon. Because Everywhere loads each mod from its own catalog and package, **the authoritative specification for any specific mod's API lives in that mod's own `README.md` and packaged `.xml` doc comments**, not in this general SDK guide.
 
@@ -435,7 +519,7 @@ When publishing a library or platform mod intended for downstream mods to extend
 
 ---
 
-## 9. Advanced / Non-Public Host Integration
+## 10. Advanced / Non-Public Host Integration
 
 When documented public APIs cannot yet express a needed behavior, choose the **least invasive** integration mechanism and keep every runtime side effect strictly reversible:
 
